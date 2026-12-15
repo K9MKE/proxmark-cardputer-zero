@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 APP_NAME = "pm5app"
@@ -13,6 +14,20 @@ DATA_DIR = Path(os.environ.get("PM5APP_DATA",
 DUMP_DIR = DATA_DIR / "dumps"
 TAGDB_PATH = DATA_DIR / "tags.json"
 SETTINGS_PATH = DATA_DIR / "settings.json"
+LOG_PATH = DATA_DIR / "pm5app.log"
+
+
+def log(msg: str) -> None:
+    """Append a timestamped line to the app's debug log (best-effort).
+
+    Path: ~/.local/share/pm5app/pm5app.log — ask the user to `cat` it.
+    """
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(LOG_PATH, "a") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+    except Exception:  # noqa: BLE001
+        pass
 
 DEFAULTS = {
     "theme": "proxmark",

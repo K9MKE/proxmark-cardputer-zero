@@ -135,13 +135,13 @@ curl -fsSL https://raw.githubusercontent.com/K9MKE/proxmark-cardputer-zero/main/
 
 This downloads the prebuilt `.deb` and installs it with `apt`, so **Proxmark5**
 appears in the launcher as a graphical app. Reboot once if it doesn't show up
-right away. To install a specific version: `PM5APP_VERSION=0.3.3` before the pipe.
+right away. To install a specific version: `PM5APP_VERSION=0.3.4` before the pipe.
 
 Equivalent manual package install:
 
 ```bash
-curl -LO https://raw.githubusercontent.com/K9MKE/proxmark-cardputer-zero/main/release/pm5app_0.3.3_all.deb
-sudo apt install ./pm5app_0.3.3_all.deb
+curl -LO https://raw.githubusercontent.com/K9MKE/proxmark-cardputer-zero/main/release/pm5app_0.3.4_all.deb
+sudo apt install ./pm5app_0.3.4_all.deb
 ```
 
 **From a clone (for development)**:

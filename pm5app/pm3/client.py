@@ -23,14 +23,20 @@ from __future__ import annotations
 
 import os
 import re
+import select
 import subprocess
 import threading
 import time
-import uuid
 from typing import Optional
 
 from .models import CommandResult
 from .transport import ConnSpec, Transport, default_spec
+
+try:
+    from ..config import log as _log
+except Exception:  # noqa: BLE001
+    def _log(_msg: str) -> None:  # pragma: no cover
+        pass
 
 
 def find_pm3_binary() -> Optional[str]:
@@ -108,19 +114,29 @@ class PM3Client:
             try:
                 # Documented form: `proxmark3 -p <port>` / `pm3 -p <port>`,
                 # where <port> is a device path, bt:<mac>, or tcp:host:port.
+                # --wait lets the client grab the device as soon as the node
+                # appears (the Proxmark's brief post-plug window needs it).
+                argv = [self.binary, "-p", self.spec.port, "--wait"]
+                _log(f"CONNECT {' '.join(argv)}")
+                # Binary, unbuffered: the interactive prompt ("pm5 --> ") is
+                # printed WITHOUT a trailing newline, so line-based reads would
+                # block forever. We drain the raw fd with select instead.
                 self._proc = subprocess.Popen(
-                    [self.binary, "-p", self.spec.port],
+                    argv,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True, bufsize=1,
+                    stderr=subprocess.STDOUT, bufsize=0,
                 )
             except Exception as e:  # noqa: BLE001
+                _log(f"CONNECT spawn-fail: {e}")
                 return CommandResult("connect", False, "", error=str(e))
-        banner = self._read_until_prompt(timeout=self.PROMPT_TIMEOUT)
-        if self._proc.poll() is not None or "pm3 -->" not in banner:
+        banner, saw_prompt = self._drain(timeout=self.PROMPT_TIMEOUT)
+        if self._proc.poll() is not None or not saw_prompt:
             # The client exited or never reached its prompt — surface why.
             err = self._first_error(banner) or "no response from device"
+            _log(f"CONNECT fail: {err}")
             self.close()
             return CommandResult("connect", False, banner, error=err)
+        _log(f"CONNECT ok: {self.spec.label}")
         return CommandResult("connect", True, f"connected {self.spec.label}\n{banner}")
 
     @staticmethod
@@ -148,12 +164,13 @@ class PM3Client:
         with self._lock:
             if self._proc and self._proc.poll() is None:
                 try:
-                    self._proc.stdin.write("quit\n")
+                    self._proc.stdin.write(b"quit\n")
                     self._proc.stdin.flush()
                     self._proc.wait(timeout=3)
                 except Exception:  # noqa: BLE001
                     self._proc.kill()
             self._proc = None
+            _log("CLOSE")
 
     # -- command execution -------------------------------------------------
     def run(self, command: str, timeout: Optional[float] = None) -> CommandResult:
@@ -172,36 +189,71 @@ class PM3Client:
                     self._lock.acquire()
             if not self._proc or self._proc.poll() is not None:
                 return CommandResult(command, False, "", error="not connected")
-            sentinel = f"PM5APP_{uuid.uuid4().hex[:10]}"
             try:
-                self._proc.stdin.write(command + "\n")
-                self._proc.stdin.write(f"rem {sentinel}\n")
+                self._proc.stdin.write((command + "\n").encode())
                 self._proc.stdin.flush()
             except Exception as e:  # noqa: BLE001
+                _log(f"RUN write-fail {command!r}: {e}")
                 return CommandResult(command, False, "", error=str(e))
-            raw = self._read_until(sentinel, timeout)
-        ok = "error" not in raw.lower() or "no known" not in raw.lower()
-        return CommandResult(command, ok, raw, duration=time.time() - t0)
+            # Output ends when the prompt reprints (…-->) or the stream goes
+            # quiet (pm3 is idle, waiting for the next command).
+            raw, saw_prompt = self._drain(timeout)
+        dur = time.time() - t0
+        err = None
+        if not saw_prompt:
+            err = "timeout / link dropped (no prompt)"
+        elif re.search(r"\b(fatal|not connected|offline|no response)\b", raw, re.I):
+            err = self._first_error(raw)
+        ok = err is None
+        _log(f"RUN {command!r} ok={ok} dur={dur:.1f}s "
+             f"lines={raw.count(chr(10))} err={err or '-'}")
+        return CommandResult(command, ok, raw, error=err, duration=dur)
 
-    # -- low level readers -------------------------------------------------
-    def _read_until(self, sentinel: str, timeout: float) -> str:
-        buf, deadline = [], time.time() + timeout
-        while time.time() < deadline:
-            line = self._proc.stdout.readline()
-            if not line:
-                break
-            if sentinel in line:
-                break
-            buf.append(line)
-        return "".join(buf)
+    # -- low level reader --------------------------------------------------
+    # The client prompt varies by board/mode: "[usb] pm3 -->", "pm5 -->",
+    # "[usb|script] pm5 -->", "[ble] pm3 -->"… and crucially it is printed
+    # WITHOUT a trailing newline, so we detect the arrow in the raw buffer and
+    # also treat an idle stream (pm3 waiting for input) as command-complete.
+    _PROMPT = b"-->"
+    _IDLE = 0.4          # seconds of silence that means "command finished"
 
-    def _read_until_prompt(self, timeout: float) -> str:
-        buf, deadline = [], time.time() + timeout
+    def _drain(self, timeout: float):
+        """Read the pm3 stream until the prompt reprints or it goes quiet.
+
+        Returns (decoded_text, saw_prompt). Robust to the newline-less prompt
+        and to commands that emit nothing.
+        """
+        fd = self._proc.stdout.fileno()
+        buf = b""
+        deadline = time.time() + timeout
+        saw_prompt = False
+        got_any = False
         while time.time() < deadline:
-            line = self._proc.stdout.readline()
-            if not line:
+            if self._proc.poll() is not None:
+                try:
+                    rest = self._proc.stdout.read()
+                    if rest:
+                        buf += rest
+                except Exception:  # noqa: BLE001
+                    pass
                 break
-            buf.append(line)
-            if "pm3 -->" in line:
+            r, _, _ = select.select([fd], [], [], self._IDLE)
+            if r:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf += chunk
+                got_any = True
+                # Prompt reprinted after this command's output -> done.
+                if self._PROMPT in buf.rsplit(b"\n", 1)[-1]:
+                    saw_prompt = True
+                    break
+            elif got_any:
+                # Quiet after producing output: pm3 is idle at its prompt.
+                saw_prompt = self._PROMPT in buf or saw_prompt
                 break
-        return "".join(buf)
+            # else: still waiting for the device/first byte; keep waiting.
+        return buf.decode(errors="replace"), (saw_prompt or self._PROMPT in buf)
