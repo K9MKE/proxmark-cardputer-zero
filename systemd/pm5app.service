@@ -1,0 +1,22 @@
+# Start pm5app on the Cardputer Zero's console at boot.
+# Install:  sudo cp systemd/pm5app.service /etc/systemd/system/
+#           sudo systemctl enable --now pm5app
+[Unit]
+Description=Proxmark 5 GUI (pm5app)
+After=multi-user.target
+
+[Service]
+Type=simple
+# Run on the physical framebuffer console (tty1) so it shows on the LCD.
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=tty
+ExecStart=/usr/bin/python3 -m pm5app
+WorkingDirectory=/home/pi/proxmark-cardputer
+Environment=TERM=linux
+User=pi
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,19 @@
+[project]
+name = "pm5app"
+version = "0.1.0"
+description = "Full-featured Proxmark 3/5 GUI for the M5Stack Cardputer Zero"
+requires-python = ">=3.10"
+dependencies = ["textual>=0.80"]
+
+[project.scripts]
+pm5app = "pm5app.app:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["pm5app", "pm5app.pm3", "pm5app.db", "pm5app.screens", "pm5app.widgets"]
+
+[tool.setuptools.package-data]
+pm5app = ["styles/*.tcss"]
