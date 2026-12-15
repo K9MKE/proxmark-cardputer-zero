@@ -27,13 +27,30 @@ if pgrep -f "pm5app" >/dev/null 2>&1; then
     echo "  Close it fully before/after this update so the new code loads."
 fi
 
+echo "Downloading ${DEB}…"
+curl -fsSL -o "$TMP/$DEB" "$URL"
+
+# Verify we got a real Debian package (an 'ar' archive starting with "!<arch>"),
+# not a 404/HTML page, a Git LFS pointer, or a truncated download.
+if ! head -c 8 "$TMP/$DEB" | grep -q '^!<arch>'; then
+    echo "! Downloaded file is not a valid .deb ($(wc -c <"$TMP/$DEB") bytes):" >&2
+    head -c 100 "$TMP/$DEB" | tr -d '\0' >&2; echo >&2
+    echo "  URL: $URL" >&2
+    exit 1
+fi
+if ! dpkg-deb --info "$TMP/$DEB" >/dev/null 2>&1; then
+    echo "! The .deb failed dpkg-deb --info (corrupt/unsupported). Aborting." >&2
+    exit 1
+fi
+
 echo "Installing pm5app ${VERSION}…"
-# apt resolves the python3-pygame/numpy/evdev dependencies automatically.
-# --reinstall + --allow-downgrades so re-running always swaps in THIS build,
-# even if the installed version string matches.
+# Install the local .deb with dpkg (the canonical path for a local file — it
+# avoids apt's "Unsupported file on commandline" quirk), then let apt resolve
+# the python3-pygame/numpy/evdev dependencies.
 apt-get update -qq || true
-apt install -y --reinstall --allow-downgrades "$TMP/$DEB" \
-  || apt install -y "$TMP/$DEB"
+dpkg -i "$TMP/$DEB" || apt-get -f install -y
+# Make sure deps are satisfied even if dpkg succeeded.
+apt-get -f install -y || true
 
 # Clear any stale compiled bytecode so Python can't run an old .pyc.
 rm -rf /usr/share/pm5app/pm5app/__pycache__ \

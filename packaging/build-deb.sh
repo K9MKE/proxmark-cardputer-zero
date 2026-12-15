@@ -145,7 +145,10 @@ chmod 0755 "$STAGE/DEBIAN/postinst"
 
 # --- build ----------------------------------------------------------------
 DEB="$OUT/${PKG}_${VER}_all.deb"
-dpkg-deb --build --root-owner-group "$STAGE" "$DEB" >/dev/null
+# Force xz compression (-Zxz). The build host's dpkg-deb defaults to zstd, and
+# some target apt/dpkg setups (incl. the Cardputer's) reject zstd .debs with
+# "Unsupported file ... given on commandline". xz is universally supported.
+dpkg-deb -Zxz --build --root-owner-group "$STAGE" "$DEB" >/dev/null
 echo "Built: $DEB"
 dpkg-deb -I "$DEB" | sed -n '1,15p'
 echo "--- contents ---"
