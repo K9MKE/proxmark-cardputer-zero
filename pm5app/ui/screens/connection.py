@@ -158,11 +158,14 @@ class ConnectionScreen(Screen):
         self.log.write(f"Connecting {spec.label}…", T.WARN)
 
         def work():
-            # For BLE, make sure P4wnP1/bluealsa isn't holding the controller
-            # at connect time (not just at scan time) — this is what the manual
-            # `systemctl stop P4wnP1` then `pm3 -p ble:…` did by hand.
+            # For BLE, make sure nothing else holds the radio OR the device:
+            #  - free the controller (P4wnP1/bluealsa), as the manual
+            #    `systemctl stop P4wnP1` then `pm3 -p ble:…` did by hand;
+            #  - release any BlueZ connection to the BWM so pm3 gets it
+            #    exclusively (otherwise pm3: "Device or resource busy").
             if spec.port.startswith("ble:"):
                 TR.free_bt_controller()
+                TR.ble_release(spec.mac or spec.port.split(":", 1)[-1])
             return self.services.client.set_connection(spec)
         self.app.run_async(work, lambda r: self._done(spec, r))
 

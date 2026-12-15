@@ -183,6 +183,14 @@ class PM3Client:
                     self._proc.kill()
             self._proc = None
             _log("CLOSE")
+        # For BLE, release the device in BlueZ so pm3 (or a manual CLI) isn't
+        # locked out by a leftover GATT handle next time ("resource busy").
+        if self.spec and str(self.spec.port).startswith("ble:"):
+            try:
+                from .transport import ble_release
+                ble_release(self.spec.mac or self.spec.port.split(":", 1)[-1])
+            except Exception as e:  # noqa: BLE001
+                _log(f"CLOSE ble_release fail: {e}")
 
     # -- command execution -------------------------------------------------
     def run(self, command: str, timeout: Optional[float] = None) -> CommandResult:

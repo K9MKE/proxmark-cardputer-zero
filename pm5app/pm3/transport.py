@@ -191,6 +191,33 @@ def free_bt_controller() -> list[str]:
     return stopped
 
 
+def ble_is_connected(mac: str) -> bool:
+    """True if BlueZ currently holds a connection to this device."""
+    if not mac or not shutil.which("bluetoothctl"):
+        return False
+    _, out = _run(["bluetoothctl", "info", mac], timeout=6)
+    return bool(re.search(r"Connected:\s*yes", out, re.I))
+
+
+def ble_release(mac: str) -> None:
+    """Release any BlueZ hold on the BWM so pm3 can grab it exclusively.
+
+    pm3 opens the BLE/GATT link itself and needs *exclusive* access. If
+    bluetoothd auto-connected to the Proxmark after a scan (or a previous
+    attempt left a GATT handle open), pm3 fails with "Device or resource busy".
+    We disconnect it in BlueZ, and remove it from the managed-device list so
+    bluetoothd won't auto-reconnect and race pm3. pm3 connects by MAC directly,
+    so removing it from the cache costs nothing.
+    """
+    if not mac or not shutil.which("bluetoothctl"):
+        return
+    _run(["bluetoothctl", "disconnect", mac], timeout=8)
+    # Stop auto-reconnect: untrust + remove the managed device record.
+    _run(["bluetoothctl", "untrust", mac], timeout=4)
+    _run(["bluetoothctl", "remove", mac], timeout=6)
+    time.sleep(0.8)
+
+
 def bt_diagnostics() -> list[tuple[str, bool, str]]:
     """Return (label, ok, detail) checks explaining why BT may see nothing."""
     out: list[tuple[str, bool, str]] = []
