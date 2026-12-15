@@ -7,7 +7,13 @@ from .. import draw, theme as T
 from .modals import Confirm, NameInput, Picker
 from ...pm3 import commands as C
 from ...pm3.models import Band, Tag, TECHS
-from ...pm3.parsers import parse_lf_search, parse_hf_search
+from ...pm3.parsers import parse_lf_search, parse_hf_search, strip_ansi
+from ...config import log as _log
+
+# Lines worth showing from a raw read when the parser can't name the tag.
+import re as _re
+_SALIENT = _re.compile(r"\b(UID|ID|FC|CN|SAK|ATQA|found|valid|format|"
+                       r"facility|card|block|key|type|chip|raw)\b", _re.I)
 
 
 class BandScreen(Screen):
@@ -39,13 +45,19 @@ class BandScreen(Screen):
     def act_read(self):
         self.log.write("Reading…", T.WARN)
         self.app.run_async(lambda: self.services.client.run(self.SEARCH),
-                           self._read_done)
+                           self._read_done, label=f"{self.HEAD} read")
 
     def _read_done(self, res):
+        _log(f"{self.SEARCH} ->\n{strip_ansi(res.raw)}")
+        if res.error:
+            self.log.write(f"Read failed: {res.error}", T.BAD)
+            self._last = None
+            return
         parsed = (parse_lf_search if self.BAND == Band.LF else parse_hf_search)(res.raw)
         tech = parsed.get("tech")
         if not tech or tech not in TECHS:
-            self.log.write("No known tag found.", T.BAD)
+            self.log.write("No tag identified. Device said:", T.WARN)
+            self._show_salient(res.raw)
             self._last = None
             return
         info = TECHS[tech]
@@ -53,9 +65,22 @@ class BandScreen(Screen):
         self._last = Tag(name=f"{info.label} {uid[-4:]}".strip(), tech=tech, uid=uid,
                          data={k: v for k, v in parsed.items()
                                if k not in ("tech", "uid")})
-        self.log.write(f"{info.label}   UID {uid or '-'}", T.GOOD)
+        self.log.write(f"✓ {info.label}", T.GOOD)
+        self.log.write(f"  UID: {uid or '-'}", T.TEXT)
         for k, v in self._last.data.items():
             self.log.write(f"  {k}: {v}", T.TEXT_DIM)
+        self.log.write("Save to keep / Clone to a blank.", T.TEXT_DIM)
+
+    def _show_salient(self, raw):
+        """Show the informative lines from a raw read the parser didn't name."""
+        shown = 0
+        for ln in strip_ansi(raw).splitlines():
+            s = ln.strip(" []#=+-\t")
+            if s and _SALIENT.search(s) and shown < 6:
+                self.log.write(f"  {s[:44]}", T.TEXT_DIM)
+                shown += 1
+        if not shown:
+            self.log.write("  (nothing readable — reposition the card)", T.TEXT_DIM)
 
     # -- save --------------------------------------------------------------
     def act_save(self):
@@ -84,7 +109,8 @@ class BandScreen(Screen):
                 self.log.write(f"{tag.tech_label}: can't clone.", T.BAD); return
             def go():
                 self.log.write(f"Cloning {tag.name}…", T.WARN)
-                self.app.run_async(lambda: self.services.client.run(cmd), self._show)
+                self.app.run_async(lambda: self.services.client.run(cmd),
+                                   self._show, label="Cloning")
             if self.services.settings["confirm_clone"]:
                 self.app.push(Confirm(self.app, "Write to a card now?", go))
             else:
@@ -102,12 +128,17 @@ class BandScreen(Screen):
             if not cmd:
                 self.log.write(f"{tag.tech_label}: can't emulate.", T.BAD); return
             self.log.write(f"Emulating {tag.name} (button to stop)", T.WARN)
-            self.app.run_async(lambda: self.services.client.run(cmd), self._show)
+            self.app.run_async(lambda: self.services.client.run(cmd),
+                               self._show, label="Emulating")
         self.app.push(Picker(self.app, "Emulate which?", items, pick))
 
     def _show(self, res):
-        for line in res.raw.strip().splitlines()[-4:]:
-            self.log.write("  " + line.strip(), T.TEXT_DIM)
+        _log(f"result ok={res.ok} err={res.error}:\n{strip_ansi(res.raw)}")
+        if res.error:
+            self.log.write(f"Failed: {res.error}", T.BAD); return
+        lines = [l.strip() for l in strip_ansi(res.raw).splitlines() if l.strip()]
+        for line in lines[-4:]:
+            self.log.write("  " + line[:44], T.TEXT_DIM)
 
     def draw(self, surf):
         draw.text(surf, self.HEAD, (8, 17), 11, self.ACCENT, bold=True)

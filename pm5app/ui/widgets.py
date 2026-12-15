@@ -73,15 +73,18 @@ class TileGrid:
         return self.cols * self.rows
 
     def move(self, dx, dy):
+        """Move across the whole tile list; the page follows the selection.
+
+        Left/Right step one tile (crossing rows/pages); Up/Down step a full
+        row. Clamped to the real tiles so there are no dead cells or stuck edges.
+        """
         if not self.tiles:
             return
-        local = self.index - self.page * self.per_page
-        r, c = divmod(local, self.cols)
-        c = max(0, min(self.cols - 1, c + dx))
-        r = max(0, min(self.rows - 1, r + dy))
-        new = self.page * self.per_page + r * self.cols + c
-        if new < len(self.tiles):
-            self.index = new
+        n = len(self.tiles)
+        idx = self.index + dx + dy * self.cols
+        idx = max(0, min(n - 1, idx))
+        self.index = idx
+        self.page = idx // self.per_page
 
     def selected_key(self):
         return self.tiles[self.index][0] if self.tiles else None

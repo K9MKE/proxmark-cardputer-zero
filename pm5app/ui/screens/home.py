@@ -44,20 +44,8 @@ class HomeScreen(Screen):
     def on_action(self, a):
         if a == "up": self.grid.move(0, -1)
         elif a == "down": self.grid.move(0, 1)
-        elif a == "left":
-            if self.grid.index % self.grid.per_page == 0 and self.grid.page > 0:
-                self.grid.page -= 1; self.grid.index -= self.grid.per_page
-            else:
-                self.grid.move(-1, 0)
-        elif a == "right":
-            local = self.grid.index - self.grid.page * self.grid.per_page
-            at_end = (local == self.grid.per_page - 1 or
-                      self.grid.index == len(TILES) - 1)
-            if local == self.grid.per_page - 1 and \
-               (self.grid.page + 1) * self.grid.per_page < len(TILES):
-                self.grid.page += 1; self.grid.index += 1
-            else:
-                self.grid.move(1, 0)
+        elif a == "left": self.grid.move(-1, 0)
+        elif a == "right": self.grid.move(1, 0)
         elif a == "ok":
             self._open(self.grid.selected_key())
         elif a.startswith("num:"):

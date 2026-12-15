@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -72,6 +73,7 @@ class InputHub:
         self._devices = []
         self._fn = False
         self._shift = False
+        self._esc_at = 0.0          # monotonic time Esc went down, 0 if up
         self.ok = self._open_devices()
         if self.ok:
             threading.Thread(target=self._loop, daemon=True).start()
@@ -112,6 +114,15 @@ class InputHub:
                         self._fn = down; continue
                     if name in ("KEY_LEFTSHIFT", "KEY_RIGHTSHIFT"):
                         self._shift = down; continue
+                    # Esc: track hold for the exit countdown; emit BACK once on
+                    # the initial press only (no autorepeat spam of BACK).
+                    if name == "KEY_ESC":
+                        if ev.value == 1:
+                            self._esc_at = time.monotonic()
+                            self.q.put(Key(ev.code))
+                        elif ev.value == 0:
+                            self._esc_at = 0.0
+                        continue
                     if ev.value == 1 or ev.value == 2:
                         self.q.put(Key(ev.code, _char(name, self._shift),
                                        self._fn, self._shift))
@@ -124,6 +135,10 @@ class InputHub:
         except queue.Empty:
             pass
         return out
+
+    def esc_held_for(self) -> float:
+        """Seconds the Esc key has been held, or 0.0 if it's up."""
+        return (time.monotonic() - self._esc_at) if self._esc_at else 0.0
 
     def stop(self):
         self._stop.set()
@@ -156,6 +171,9 @@ class SyntheticInput:
     def poll(self):
         out, self._q = self._q, []
         return out
+
+    def esc_held_for(self) -> float:
+        return 0.0
 
     def stop(self):
         pass
