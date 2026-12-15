@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Proxmark5
+GenericName=RFID Toolkit
+Comment=Proxmark 3/5 RFID read, clone, emulate and assess
+Exec=pm5app-launch
+Icon=pm5app
+Terminal=true
+Categories=Utility;System;Security;
+Keywords=rfid;nfc;proxmark;mifare;clone;
+# --- Ground0-specific hints (ignored by the stock launcher) ---
+# We talk to the Proxmark over USB/BT/TCP, not the Cardputer's own radio.
+X-Ground0-Radio=none
+# Keep the WiFi adapter available for the network (TCP) transport.
+X-Ground0-WifiAdapter=idle

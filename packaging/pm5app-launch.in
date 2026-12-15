@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# pm5app launcher — installed to /usr/local/bin by install.sh.
+# APPDIR is substituted with the absolute path of the cloned repo at install time.
+set -euo pipefail
+
+APPDIR="@APPDIR@"
+cd "$APPDIR"
+
+# Prefer the project's virtualenv (avoids Debian's externally-managed pip),
+# fall back to system python if someone installed textual globally.
+if [ -x "$APPDIR/.venv/bin/python" ]; then
+    PY="$APPDIR/.venv/bin/python"
+else
+    PY="$(command -v python3)"
+fi
+
+# A TUI needs a sane terminal; the launcher runs us with Terminal=true.
+export TERM="${TERM:-linux}"
+exec "$PY" -m pm5app "$@"

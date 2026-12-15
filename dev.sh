@@ -4,4 +4,5 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export PM5APP_MOCK=1
-exec python3 -m pm5app "$@"
+PY="./.venv/bin/python"; [ -x "$PY" ] || PY="$(command -v python3)"
+exec "$PY" -m pm5app "$@"

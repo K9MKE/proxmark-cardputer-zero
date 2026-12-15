@@ -2,4 +2,6 @@
 # Run on the Cardputer Zero (or any Linux box with a Proxmark attached).
 set -euo pipefail
 cd "$(dirname "$0")"
-exec python3 -m pm5app "$@"
+# Prefer the venv created by install.sh; fall back to system python.
+PY="./.venv/bin/python"; [ -x "$PY" ] || PY="$(command -v python3)"
+exec "$PY" -m pm5app "$@"

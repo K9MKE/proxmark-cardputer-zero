@@ -76,13 +76,41 @@ the proven BlueShark path and WiFi uses a network serial bridge.
 - **Tag database:** your saved cards live in a JSON file with atomic writes,
   importable/exportable between devices.
 
+## Firmware compatibility (stock & Ground0)
+
+Runs on the **stock Cardputer Zero firmware** (APPLaunch launcher) **and
+[Ground0](https://github.com/Irak4t0n/Ground0)** — both are LVGL launchers on
+Raspberry Pi OS that read the **same app list**, so one `.desktop` entry covers
+both. The installer:
+
+- registers the app in `/usr/share/APPLaunch/applications/` (shared by APPLaunch,
+  Ground0 and the community launchers) with an icon, so **Proxmark5** shows up on
+  the HOME screen of either;
+- declares it as a terminal app (`Terminal=true`), so it opens in the device's
+  CLI (shown with a `>_` mark), which is how launchers run TUI apps here;
+- installs into a **virtualenv** — Raspberry Pi OS is "externally managed," so a
+  plain `pip install` is blocked; the venv avoids touching system Python;
+- adds Ground0 hints (`X-Ground0-Radio=none`, `X-Ground0-WifiAdapter=idle`),
+  which the stock launcher simply ignores.
+
+No changes are needed when switching between stock and Ground0 — re-run
+`install.sh` after a firmware/launcher change if the entry disappears (a system
+update can re-enable the stock launcher).
+
 ## Install (on the Cardputer Zero)
 
 ```bash
-git clone <this repo> proxmark-cardputer
+git clone https://github.com/K9MKE/proxmark-cardputer-zero proxmark-cardputer
 cd proxmark-cardputer
-./install.sh          # installs textual, a udev rule, and prints pm3 build steps
-./run.sh              # launch the app
+bash install.sh       # venv + textual, launcher entry, udev rule, pm3 build steps
+```
+
+Then launch **Proxmark5** from the HOME screen, or from a terminal:
+
+```bash
+pm5app-launch         # installed to /usr/local/bin
+# or, from the repo:
+bash run.sh
 ```
 
 Build the `pm3` client once for the Proxmark5 (the installer prints this too):

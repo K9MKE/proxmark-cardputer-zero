@@ -1,8 +1,13 @@
-# Start pm5app on the Cardputer Zero's console at boot.
+# OPTIONAL standalone/kiosk mode: boot straight into pm5app on the console,
+# bypassing the launcher. Most users don't need this — the installer already
+# registers the app in the stock/Ground0 launcher. Use this only to turn the
+# Cardputer into a dedicated Proxmark terminal.
+#
 # Install:  sudo cp systemd/pm5app.service /etc/systemd/system/
 #           sudo systemctl enable --now pm5app
+# Edit WorkingDirectory below if you cloned somewhere other than /home/pi.
 [Unit]
-Description=Proxmark 5 GUI (pm5app)
+Description=Proxmark 5 GUI (pm5app, standalone)
 After=multi-user.target
 
 [Service]
@@ -11,7 +16,8 @@ Type=simple
 TTYPath=/dev/tty1
 StandardInput=tty
 StandardOutput=tty
-ExecStart=/usr/bin/python3 -m pm5app
+# Uses the virtualenv created by install.sh.
+ExecStart=/home/pi/proxmark-cardputer/.venv/bin/python -m pm5app
 WorkingDirectory=/home/pi/proxmark-cardputer
 Environment=TERM=linux
 User=pi
