@@ -8,7 +8,7 @@
 set -euo pipefail
 
 REPO="K9MKE/proxmark-cardputer-zero"
-VERSION="${PM5APP_VERSION:-0.4.0}"
+VERSION="${PM5APP_VERSION:-0.5.0}"
 DEB="pm5app_${VERSION}_all.deb"
 URL="https://raw.githubusercontent.com/${REPO}/main/release/${DEB}"
 

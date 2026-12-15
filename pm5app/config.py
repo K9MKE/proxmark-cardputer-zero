@@ -39,6 +39,10 @@ DEFAULTS = {
     "last_conn": None,          # last successful ConnSpec, as a dict
     "bt_mac": "",               # remembered BlueShark/BWM MAC
     "tcp_host": "192.168.4.1:18888",
+    # Optional phone web UI: when on, the Cardputer hosts a mobile web app
+    # (Chameleon-GO-style) so a phone browser gets the same feature set.
+    "web_enabled": False,
+    "web_port": 8080,
 }
 
 

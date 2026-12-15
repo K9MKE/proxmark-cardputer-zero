@@ -32,6 +32,35 @@ class Services:
                 self.client.spec = spec
         self.battery = 100
         self.field = ""
+        self.web = None
+        if self.settings["web_enabled"]:
+            self.start_web()
+
+    def start_web(self) -> bool:
+        """Start the optional phone web UI; returns True if it's listening."""
+        try:
+            from ..web import WebServer
+            if self.web is None:
+                self.web = WebServer(self, int(self.settings["web_port"]))
+            ok = self.web.start()
+            if ok:
+                self.settings["web_enabled"] = True
+            return ok
+        except Exception as e:  # noqa: BLE001
+            config.log(f"WEB start exc: {e}")
+            return False
+
+    def stop_web(self) -> None:
+        if self.web:
+            self.web.stop()
+        self.settings["web_enabled"] = False
+
+    def web_url(self) -> str:
+        try:
+            from ..web import lan_ip
+            return f"http://{lan_ip()}:{self.settings['web_port']}"
+        except Exception:  # noqa: BLE001
+            return "—"
 
     def refresh_battery(self):
         for p in ("/sys/class/power_supply/BAT0/capacity",
