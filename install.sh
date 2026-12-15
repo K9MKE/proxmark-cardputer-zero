@@ -126,11 +126,20 @@ ICON_DIR=/usr/share/icons/hicolor/64x64/apps
 $SUDO install -d "$ICON_DIR"
 $SUDO install -m 0644 "$HERE/assets/icon.png" "$ICON_DIR/pm5app.png"
 
+# APPLaunch resolves Icon= RELATIVE to /usr/share/APPLaunch/, so the icon has
+# to live there too (not only in the XDG hicolor theme above).
+APPLAUNCH_ICON_DIR=/usr/share/APPLaunch/icons
+
 installed_desktop=0
 if [ -d "$APPLAUNCH_DIR" ]; then
     echo "Registering app in the launcher list ($APPLAUNCH_DIR)…"
+    $SUDO install -d "$APPLAUNCH_ICON_DIR"
+    $SUDO install -m 0644 "$HERE/assets/icon.png" "$APPLAUNCH_ICON_DIR/pm5app.png"
     $SUDO install -m 0644 "$HERE/packaging/pm5app.desktop" "$APPLAUNCH_DIR/pm5app.desktop"
     installed_desktop=1
+    # APPLaunch runs as a per-user service and caches the app list at start,
+    # so restart it to pick up the new entry (ignore errors if it isn't running).
+    systemctl --user restart APPLaunch.service 2>/dev/null || true
 fi
 # Also install to the standard location (harmless; covers desktop/other launchers).
 $SUDO install -d "$FALLBACK_DIR"
@@ -148,7 +157,8 @@ echo
 echo "Done."
 if [ "$installed_desktop" -eq 1 ]; then
     echo "• 'Proxmark5' now appears in your launcher (stock APPLaunch or Ground0)."
-    echo "  It's a terminal app, so it shows a >_ mark and opens in the CLI."
+    echo "  It's a full graphical app — it opens straight to the GUI, no >_ terminal mark."
+    echo "  If you don't see it, log out/in (or reboot) to restart the launcher."
 else
     echo "• APPLaunch dir not found — launch manually (see below)."
 fi

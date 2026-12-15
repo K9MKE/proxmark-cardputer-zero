@@ -1,0 +1,74 @@
+name: Build .deb package
+
+# Builds the installable Debian package for the Cardputer Zero (Raspberry Pi OS
+# arm64 / Ground0 / stock APPLaunch). The package is pure Python (Architecture:
+# all) so it needs no cross-compile; we just run the build script and publish the
+# resulting .deb as a downloadable release asset.
+
+on:
+  push:
+    tags:
+      - 'v*'
+    paths:
+      - 'pm5app/**'
+      - 'packaging/**'
+      - '.github/workflows/build-deb.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version (e.g. 0.2.0)'
+        required: false
+        default: '0.2.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="${{ github.event.inputs.version }}"
+          fi
+          echo "version=${V:-0.2.0}" >> "$GITHUB_OUTPUT"
+
+      - name: Build .deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev
+          bash packaging/build-deb.sh "${{ steps.ver.outputs.version }}"
+
+      - name: Inspect package
+        run: |
+          DEB="dist/pm5app_${{ steps.ver.outputs.version }}_all.deb"
+          dpkg-deb -I "$DEB"
+          echo "--- contents ---"
+          dpkg-deb -c "$DEB"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pm5app-deb
+          path: dist/pm5app_*.deb
+
+      - name: Publish to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/pm5app_*.deb
+          tag_name: ${{ github.ref_name }}
+          name: pm5app ${{ steps.ver.outputs.version }}
+          body: |
+            Installable package for the M5Stack Cardputer Zero.
+
+            Install on the device:
+
+            ```
+            sudo apt install ./pm5app_${{ steps.ver.outputs.version }}_all.deb
+            ```
+
+            'Proxmark5' then appears in the launcher menu as a graphical app.
