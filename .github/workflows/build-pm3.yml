@@ -31,17 +31,20 @@ jobs:
               apt-get install -y --no-install-recommends \
                 git ca-certificates build-essential pkg-config \
                 libreadline-dev libbz2-dev liblz4-dev zlib1g-dev \
-                libssl-dev libgd-dev
+                libssl-dev libgd-dev libbluetooth-dev
               git clone --depth 1 https://github.com/RfidResearchGroup/proxmark3.git /src
               cd /src
               echo "PLATFORM=PM5" > Makefile.platform
               # Client only (no ARM firmware), no Qt GUI, no python scripting:
-              # keeps the build and the runtime dependency set small.
+              # keeps the build and the runtime dependency set small. Bluez is
+              # kept so the native bt: connect path works.
               make clean
               make client SKIPGUI=1 SKIPPYTHON=1 -j"$(nproc)"
-              make install SKIPGUI=1 SKIPPYTHON=1 DESTDIR=/pkg PREFIX=/usr/local
+              # Install ONLY the client (the plain `install` target also builds
+              # the ARM firmware, which needs a cross-compiler we skip).
+              make client/install SKIPGUI=1 SKIPPYTHON=1 DESTDIR=/pkg PREFIX=/usr/local
               # record the client version for the release notes
-              /pkg/usr/local/bin/proxmark3 --version > /out/VERSION.txt 2>&1 || true
+              "/pkg/usr/local/bin/proxmark3" --version > /out/VERSION.txt 2>&1 || true
               cd /pkg && tar czf /out/pm3-client-arm64-bookworm.tar.gz .
             '
           ls -lh out/

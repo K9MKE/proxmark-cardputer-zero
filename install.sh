@@ -41,7 +41,7 @@ PM3_DEPS="git ca-certificates build-essential pkg-config libreadline-dev \
 gcc-arm-none-eabi libnewlib-dev qt6-base-dev libbz2-dev liblz4-dev zlib1g-dev \
 libbluetooth-dev libpython3-dev libssl-dev libgd-dev"
 # Runtime-only libs the prebuilt client needs (no compilers, fast to install).
-PM3_RUNTIME="libreadline8 liblz4-1 libbz2-1.0 zlib1g libssl3 libgd3"
+PM3_RUNTIME="libreadline8 liblz4-1 libbz2-1.0 zlib1g libssl3 libgd3 libbluetooth3"
 # Where to fetch the prebuilt arm64 client from (built by .github/workflows/build-pm3.yml).
 : "${PM3_PREBUILT_URL:=https://github.com/K9MKE/proxmark-cardputer-zero/releases/download/pm3-prebuilt/pm3-client-arm64-bookworm.tar.gz}"
 
