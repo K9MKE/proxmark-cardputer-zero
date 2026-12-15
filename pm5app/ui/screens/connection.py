@@ -47,8 +47,10 @@ class ConnectionScreen(Screen):
     def _usb(self):
         specs = TR.discover_usb()
         if not specs:
-            self.log.write("No USB serial device. Plug in & check cable.", T.BAD)
-            self.log.write("Expect /dev/ttyACM0 on the Cardputer USB-A port.", T.TEXT_DIM)
+            self.log.write("No USB serial device found.", T.BAD)
+            self.log.write("Set the USB Switch to HOST mode (left slider).", T.WARN)
+            self.log.write("Use USB-A or USB-C1 (host), not USB-C2 (charge).", T.TEXT_DIM)
+            self.log.write("Then check: ls /dev/ttyACM*", T.TEXT_DIM)
             return
         if len(specs) == 1:
             self._apply(specs[0]); return
@@ -60,7 +62,7 @@ class ConnectionScreen(Screen):
     def _bt(self):
         if TR.Transport.BT not in self._model.transports:
             self.log.write(f"{self._model.label} has no Bluetooth.", T.WARN); return
-        self.log.write("Scanning Bluetooth (~10s)…", T.WARN)
+        self.log.write("Scanning Bluetooth (~12s)…", T.WARN)
         self.app.run_async(lambda: TR.scan_bluetooth(model=self._model),
                            self._bt_choose)
 
@@ -71,8 +73,8 @@ class ConnectionScreen(Screen):
             items.append(("saved", f"Saved: {saved}"))
         items.append(("manual", "Enter MAC…"))
         if not specs:
-            self.log.write("Nothing found. Is the BlueShark powered?", T.WARN)
-            self.log.write("Blue LED should blink. PIN is 1234.", T.TEXT_DIM)
+            self.log.write("Nothing found — checking the BT stack…", T.WARN)
+            self.app.run_async(TR.bt_diagnostics, self._bt_diag)
 
         def pick(i):
             if i == "manual":
@@ -84,6 +86,16 @@ class ConnectionScreen(Screen):
             else:
                 self._bt_pair_connect(specs[int(i)])
         self.app.push(Picker(self.app, "Bluetooth", items, pick))
+
+    def _bt_diag(self, checks):
+        all_ok = True
+        for label, ok, detail in checks:
+            col = T.GOOD if ok else T.BAD
+            self.log.write(f"{'OK ' if ok else '! '}{label}: {detail}", col)
+            all_ok = all_ok and ok
+        if all_ok:
+            self.log.write("Stack OK. Power the BWM (blue LED blinks), rescan.", T.WARN)
+            self.log.write("Or enter the MAC by hand. PIN is 1234.", T.TEXT_DIM)
 
     def _bt_pair_connect(self, spec):
         # A bound rfcomm device path needs no pairing step here.

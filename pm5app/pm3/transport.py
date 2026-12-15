@@ -105,12 +105,85 @@ class ConnSpec:
 
 
 # -- discovery ---------------------------------------------------------------
+_PM_RE = re.compile(r"proxmark|iceman|pm3|rdv", re.I)
+
+
 def discover_usb() -> list[ConnSpec]:
-    specs = []
+    """Find every serial device, on either host port of the Cardputer Zero.
+
+    In the Cardputer Zero's Host mode the CM0 feeds an internal USB hub that
+    routes to BOTH the USB-A port and the left USB-C (USB-C1), so a Proxmark on
+    either enumerates as /dev/ttyACM*. We also resolve /dev/serial/by-id/* for
+    stable, descriptive names and to spot the Proxmark by its USB descriptor.
+    """
+    seen: dict[str, ConnSpec] = {}
+    # Stable by-id links first — their names often contain "Proxmark"/"Iceman".
+    for link in sorted(glob.glob("/dev/serial/by-id/*")):
+        try:
+            real = os.path.realpath(link)
+        except OSError:
+            continue
+        name = os.path.basename(link)
+        pretty = "Proxmark" if _PM_RE.search(name) else name[:28]
+        seen[real] = ConnSpec(Transport.USB, real, f"{pretty} ({os.path.basename(real)})")
     for pat, kind in (("/dev/ttyACM*", "CDC"), ("/dev/ttyUSB*", "UART")):
         for p in sorted(glob.glob(pat)):
-            specs.append(ConnSpec(Transport.USB, p, f"{p} ({kind})"))
+            real = os.path.realpath(p)
+            if real in seen:
+                continue
+            seen[real] = ConnSpec(Transport.USB, p, f"{p} ({kind})")
+    specs = list(seen.values())
+    # Proxmark-looking (or CDC-ACM) first; UART adapters last.
+    specs.sort(key=lambda s: 0 if _PM_RE.search(s.label) or "ACM" in s.label else 1)
     return specs
+
+
+# -- bluetooth diagnostics (headless self-check) -----------------------------
+def _run(cmd: list[str], timeout: int = 6) -> tuple[int, str]:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr)
+    except Exception as e:  # noqa: BLE001
+        return 1, str(e)
+
+
+def unblock_bluetooth() -> None:
+    """Best-effort clear of an rfkill soft-block on the BT radio."""
+    if not shutil.which("rfkill"):
+        return
+    _run(["rfkill", "unblock", "bluetooth"])
+    _run(["sudo", "-n", "rfkill", "unblock", "bluetooth"])
+
+
+def bt_diagnostics() -> list[tuple[str, bool, str]]:
+    """Return (label, ok, detail) checks explaining why BT may see nothing."""
+    out: list[tuple[str, bool, str]] = []
+    # 1. bluetoothctl present?
+    if not shutil.which("bluetoothctl"):
+        out.append(("bluez", False, "not installed — sudo apt install bluez"))
+        return out
+    out.append(("bluez", True, "installed"))
+    # 2. rfkill soft/hard block?
+    if shutil.which("rfkill"):
+        _, rk = _run(["rfkill", "list", "bluetooth"])
+        blocked = re.search(r"Soft blocked:\s*yes|Hard blocked:\s*yes", rk, re.I)
+        out.append(("radio", not blocked,
+                    "BLOCKED — sudo rfkill unblock bluetooth" if blocked else "unblocked"))
+    # 3. service running?
+    _, act = _run(["systemctl", "is-active", "bluetooth"])
+    running = act.strip().startswith("active")
+    out.append(("service", running,
+                "active" if running else "stopped — sudo systemctl start bluetooth"))
+    # 4. controller present & powered?
+    _, show = _run(["bluetoothctl", "show"])
+    has_ctrl = "Controller" in show
+    powered = re.search(r"Powered:\s*yes", show, re.I)
+    if not has_ctrl:
+        out.append(("adapter", False, "no BT controller found (hciX missing)"))
+    else:
+        out.append(("adapter", bool(powered),
+                    "powered on" if powered else "off — toggling on"))
+    return out
 
 
 def discover_rfcomm() -> list[ConnSpec]:
@@ -128,30 +201,63 @@ def _name_matches(name: str, model: DeviceModel | None) -> bool:
     return bool(re.search(r"pm3|proxmark|rdv|blueshark|iceman", hay, re.I))
 
 
-def scan_bluetooth(timeout: int = 10, model: DeviceModel | None = None) -> list[ConnSpec]:
-    """Scan for BT devices via bluetoothctl; Proxmark add-ons surface first.
+# Trailing fields bluetoothctl prints that are NOT a device name.
+_BT_FIELD = re.compile(r"^(RSSI|Connected|Paired|Trusted|Bonded|Blocked|"
+                       r"LegacyPairing|ServicesResolved|TxPower|ManufacturerData|"
+                       r"ServiceData|UUIDs?|Icon|Class|Appearance|Modalias|"
+                       r"AdvertisingFlags|WakeAllowed|Alias)\b", re.I)
 
-    Best-effort: without bluetoothctl this returns any bound rfcomm ports so the
-    UI can still offer something, plus lets the user type a MAC by hand.
+
+def _clean_name(raw: str, mac: str) -> str:
+    raw = strip_ansi_local(raw).strip()
+    if raw.lower().startswith("name:"):
+        raw = raw[5:].strip()
+    if not raw or _BT_FIELD.match(raw):
+        return ""                      # a property update, not a human name
+    alnum = re.sub(r"[^0-9A-Fa-f]", "", raw).upper()
+    if alnum == re.sub(r"[^0-9A-Fa-f]", "", mac).upper():
+        return ""                      # name is just the MAC again
+    return raw
+
+
+def strip_ansi_local(s: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", s)
+
+
+def scan_bluetooth(timeout: int = 12, model: DeviceModel | None = None) -> list[ConnSpec]:
+    """Scan for BLE/BT devices via bluetoothctl; Proxmark add-ons surface first.
+
+    The BlueShark/BWM is a BLE peripheral, so we unblock rfkill, power the
+    controller on, run a timed scan, and parse BOTH the live ``[NEW]/[CHG]``
+    stream and the cached ``devices`` list — the cache alone often misses a
+    freshly-powered module. Without bluetoothctl we fall back to bound rfcomm
+    ports and let the user type a MAC by hand.
     """
     if not shutil.which("bluetoothctl"):
         return list(discover_rfcomm())
-    try:
-        subprocess.run(["bluetoothctl", "power", "on"],
-                       capture_output=True, timeout=6)
-        subprocess.run(["bluetoothctl", "--timeout", str(timeout), "scan", "on"],
-                       capture_output=True, timeout=timeout + 4)
-        out = subprocess.run(["bluetoothctl", "devices"],
-                             capture_output=True, text=True, timeout=6).stdout
-    except Exception:  # noqa: BLE001
-        return list(discover_rfcomm())
-    specs = list(discover_rfcomm())
-    for line in out.splitlines():
-        m = re.match(r"Device ([0-9A-F:]{17})\s+(.*)", line.strip(), re.I)
+    unblock_bluetooth()
+    _run(["bluetoothctl", "power", "on"], timeout=6)
+    _run(["bluetoothctl", "agent", "on"], timeout=4)
+    # Timed scan; capture the live discovery stream.
+    _, stream = _run(["bluetoothctl", "--timeout", str(timeout), "scan", "on"],
+                     timeout=timeout + 6)
+    _, cached = _run(["bluetoothctl", "devices"], timeout=6)
+
+    names: dict[str, str] = {}         # MAC -> best name seen
+    for line in (stream + "\n" + cached).splitlines():
+        line = strip_ansi_local(line).strip()
+        m = re.search(r"Device\s+([0-9A-F]{2}(?::[0-9A-F]{2}){5})\s*(.*)", line, re.I)
         if not m:
             continue
-        mac, name = m.group(1), m.group(2)
-        specs.append(ConnSpec(Transport.BT, f"bt:{mac}", f"{name} [{mac}]", mac=mac))
+        mac = m.group(1).upper()
+        nm = _clean_name(m.group(2), mac)
+        if nm or mac not in names:
+            names[mac] = nm or names.get(mac, "")
+
+    specs = list(discover_rfcomm())
+    for mac, nm in names.items():
+        label = f"{nm} [{mac}]" if nm else f"(unnamed) [{mac}]"
+        specs.append(ConnSpec(Transport.BT, f"bt:{mac}", label, mac=mac))
     # Known Proxmark add-ons first, by the chosen model's advertised names.
     specs.sort(key=lambda s: 0 if _name_matches(s.label, model) else 1)
     return specs

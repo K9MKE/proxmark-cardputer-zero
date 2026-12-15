@@ -1,6 +1,6 @@
 [project]
 name = "pm5app"
-version = "0.3.0"
+version = "0.3.1"
 description = "Full-featured graphical Proxmark 3/5 GUI for the M5Stack Cardputer Zero"
 requires-python = ">=3.10"
 dependencies = ["pygame>=2.1", "numpy>=1.21", "evdev>=1.6"]
