@@ -16,24 +16,34 @@ echo "App dir: $HERE"
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 
-# --- 1. system deps -------------------------------------------------------
-need_apt=0
-for pkg in python3 python3-venv; do
-    dpkg -s "$pkg" >/dev/null 2>&1 || need_apt=1
-done
-if [ "$need_apt" -eq 1 ]; then
-    echo "Installing python3 / python3-venv…"
-    $SUDO apt-get update && $SUDO apt-get install -y python3 python3-venv
+# --- 1. GUI runtime deps (prebuilt from apt — NO compiling) ---------------
+# pygame (SDL), numpy and evdev as Debian packages avoid building C extensions
+# on the slow CM0. python3-pygame draws the UI, python3-evdev reads the keyboard.
+GUI_DEPS="python3 python3-venv python3-pygame python3-numpy python3-evdev"
+if command -v apt-get >/dev/null; then
+    missing=0
+    for pkg in $GUI_DEPS; do dpkg -s "$pkg" >/dev/null 2>&1 || missing=1; done
+    if [ "$missing" -eq 1 ]; then
+        echo "Installing GUI runtime (pygame/numpy/evdev) from apt…"
+        $SUDO apt-get update && $SUDO apt-get install -y --no-install-recommends $GUI_DEPS
+    fi
 fi
 
-# --- 2. virtualenv + dependency ------------------------------------------
+# --- 2. virtualenv (sees the apt-installed modules, no on-device compile) --
 if [ ! -x "$HERE/.venv/bin/python" ]; then
-    echo "Creating virtualenv (.venv)…"
-    python3 -m venv "$HERE/.venv"
+    echo "Creating virtualenv (.venv, with system packages)…"
+    python3 -m venv --system-site-packages "$HERE/.venv"
 fi
-echo "Installing Python dependency (textual) into the venv…"
-"$HERE/.venv/bin/pip" install --upgrade pip -q
-"$HERE/.venv/bin/pip" install -q -r "$HERE/requirements.txt"
+# Only fill gaps (e.g. on non-Debian hosts); apt already provided them above.
+if ! "$HERE/.venv/bin/python" -c "import pygame, numpy, evdev" 2>/dev/null; then
+    echo "Installing GUI deps into the venv via pip…"
+    "$HERE/.venv/bin/pip" install --upgrade pip -q
+    "$HERE/.venv/bin/pip" install -q -r "$HERE/requirements.txt"
+fi
+
+# The app writes to the framebuffer (/dev/fb0) and reads the keyboard
+# (/dev/input/*). Make sure the user can reach both without root.
+$SUDO usermod -aG video,input,tty "$USER" 2>/dev/null || true
 
 # --- 3. proxmark3 client --------------------------------------------------
 # Official RRG/Iceman build dependencies (Debian/Ubuntu/Raspberry Pi OS).

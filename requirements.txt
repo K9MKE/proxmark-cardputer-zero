@@ -1,1 +1,5 @@
-textual>=0.80
+# Graphical GUI runtime. On the Cardputer these install from apt as prebuilt
+# packages (no compiling) — see install.sh. Listed here for desktop/dev installs.
+pygame>=2.1
+numpy>=1.21
+evdev>=1.6

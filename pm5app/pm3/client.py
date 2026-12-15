@@ -55,8 +55,10 @@ class PM3Client:
         self.spec = spec or default_spec()
         if force_mock is None:
             force_mock = os.environ.get("PM5APP_MOCK") == "1"
-        # No binary or no port -> fall back to the simulator.
-        self.mock = force_mock or not self.binary or self.spec is None
+        # Simulator is OPT-IN only (PM5APP_MOCK=1). On real hardware we talk to
+        # the device; with no device present the client reports offline/errors
+        # rather than silently simulating.
+        self.mock = force_mock
         self._proc: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
         self._mockbackend = None
@@ -90,6 +92,12 @@ class PM3Client:
     def connect(self) -> CommandResult:
         if self.mock:
             return self._mockbackend.run("hw version")
+        if not self.binary:
+            return CommandResult("connect", False, "",
+                                 error="pm3 client not installed")
+        if self.spec is None:
+            return CommandResult("connect", False, "",
+                                 error="No Proxmark device found (USB/BT/WiFi)")
         with self._lock:
             if self._proc and self._proc.poll() is None:
                 return CommandResult("connect", True, "already connected")
@@ -121,6 +129,8 @@ class PM3Client:
     def run(self, command: str, timeout: Optional[float] = None) -> CommandResult:
         if self.mock:
             return self._mockbackend.run(command)
+        if not self.binary or self.spec is None:
+            return self.connect()   # returns a clear error result
         timeout = timeout or self.PROMPT_TIMEOUT
         t0 = time.time()
         with self._lock:
@@ -130,6 +140,8 @@ class PM3Client:
                     self.connect()
                 finally:
                     self._lock.acquire()
+            if not self._proc or self._proc.poll() is not None:
+                return CommandResult(command, False, "", error="not connected")
             sentinel = f"PM5APP_{uuid.uuid4().hex[:10]}"
             try:
                 self._proc.stdin.write(command + "\n")

@@ -5,7 +5,8 @@ GenericName=RFID Toolkit
 Comment=Proxmark 3/5 RFID read, clone, emulate and assess
 Exec=pm5app-launch
 Icon=pm5app
-Terminal=true
+# Graphical framebuffer app (draws to the LCD directly) — not a terminal app.
+Terminal=false
 Categories=Utility;System;Security;
 Keywords=rfid;nfc;proxmark;mifare;clone;
 # --- Ground0-specific hints (ignored by the stock launcher) ---

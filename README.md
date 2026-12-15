@@ -1,16 +1,20 @@
 # pm5app — Proxmark GUI for the M5Stack Cardputer Zero
 
-A full-featured, keyboard-driven front-end for the **Proxmark 3 / Proxmark 5**,
-designed for the **M5Stack Cardputer Zero** (Raspberry Pi CM0, Linux, 320×170
+A full-featured **graphical** front-end for the **Proxmark 3 / Proxmark 5**,
+built for the **M5Stack Cardputer Zero** (Raspberry Pi CM0, Linux, 320×170
 screen, 46-key keyboard). Inspired by the Chameleon iOS app's slot-based UX.
 
+It's a real graphic interface — a colour-coded tile dashboard, difficulty meters,
+selectable lists and on-screen text entry — drawn straight to the LCD
+framebuffer, with controls built around the Cardputer's physical keyboard. It
+talks to real Proxmark hardware (USB / Bluetooth / WiFi); a simulator is
+available but opt-in.
+
 RFID cloning is first-class (LF + HF: read → save → clone → emulate), with the
-rest of the Proxmark's power — MIFARE key recovery, sniffing, tag database,
-tuning and a raw console — a keypress away.
+rest of the Proxmark's power — MIFARE key recovery, card security assessment,
+sniffing, tag database, tuning and a raw console — a keypress away.
 
-![GUI preview](assets/gui_preview.png)
-
-![GUI preview — dashboard, assessment, connection, Wiegand](assets/gui_preview_v2.png)
+![Graphical GUI](assets/gui_graphical.png)
 
 ## How it works
 
@@ -29,8 +33,30 @@ We **do not reimplement the RF protocol** — that would be fragile and unsafe.
 tiny screen. All command strings live in [`pm5app/pm3/commands.py`](pm5app/pm3/commands.py)
 so the command surface is auditable.
 
-If no Proxmark (or `pm3` binary) is present, the app runs a built-in
-**simulator** so the whole GUI is usable for development and demos.
+### Graphics & input
+
+The UI is drawn with **pygame** (software rendering) and blitted directly to the
+Linux **framebuffer** (`/dev/fb0`) — no X, DRM/GBM or mesa needed, which keeps
+the dependency footprint tiny on the CM0. Keyboard input is read from the
+Cardputer's **evdev** device and mapped to the device's physical keys (see
+[Controls](#controls)). It talks to real hardware by default; the built-in
+**simulator** is opt-in with `PM5APP_MOCK=1` for development and demos.
+
+## Controls (Cardputer keyboard)
+
+The Cardputer Zero has **no dedicated arrow keys**, so navigation uses the
+standard Cardputer letter d-pad:
+
+| Key | Action |
+|-----|--------|
+| **F / X / Z / C** | Up / Down / Left / Right |
+| **Enter** | Select / run the highlighted action |
+| **Esc** | Back (hold Esc = Home, handled by the OS) |
+| **1–9** | Jump straight to a menu item |
+| **Backspace** | Delete (in text fields) |
+
+Real arrow keys and a USB keyboard work too. In text fields the letters type
+normally and **Fn + F/X/Z/C** moves the cursor.
 
 ## Features
 
@@ -63,8 +89,9 @@ the proven BlueShark path and WiFi uses a network serial bridge.
 
 ## Databases & libraries
 
-- **Dependency:** `textual` (the TUI framework) — that's the only third-party
-  Python requirement. Everything else is standard library.
+- **Dependencies:** `pygame` (rendering), `numpy` (framebuffer conversion) and
+  `evdev` (keyboard) — all installed from apt as prebuilt packages on the
+  Cardputer, so there's no compiling. Everything else is standard library.
 - **Key dictionaries:** MIFARE Classic / iCLASS default-key dictionaries ship
   with the `proxmark3` client (`mfc_default_keys.dic`, etc.) and are used by
   `autopwn`/`chk`. No separate download needed.
@@ -86,10 +113,11 @@ both. The installer:
 - registers the app in `/usr/share/APPLaunch/applications/` (shared by APPLaunch,
   Ground0 and the community launchers) with an icon, so **Proxmark5** shows up on
   the HOME screen of either;
-- declares it as a terminal app (`Terminal=true`), so it opens in the device's
-  CLI (shown with a `>_` mark), which is how launchers run TUI apps here;
-- installs into a **virtualenv** — Raspberry Pi OS is "externally managed," so a
-  plain `pip install` is blocked; the venv avoids touching system Python;
+- declares it as a **graphical** app (`Terminal=false`) — it draws straight to
+  the LCD framebuffer, so it takes over the screen like the native LVGL apps;
+- installs the GUI runtime (`pygame`/`numpy`/`evdev`) from **apt** (prebuilt, no
+  compiling) and adds you to the `video`/`input` groups so it can reach the
+  framebuffer and keyboard without root;
 - adds Ground0 hints (`X-Ground0-Radio=none`, `X-Ground0-WifiAdapter=idle`),
   which the stock launcher simply ignores.
 
@@ -161,32 +189,29 @@ sudo systemctl enable --now pm5app
 ./dev.sh              # forces the simulator; explore the full GUI on any desktop
 ```
 
-## Keys
-
-- **1–9 / arrows / Enter** — navigate menus
-- **r** read · **s** save · **c** clone · **e** emulate (on band screens)
-- **a** autopwn · **d** dictionary (MIFARE)
-- **Esc** back · **q** quit
-
 ## Layout
 
 ```
 pm5app/
-  app.py            # Textual app + screen routing + shared Services
+  __main__.py       # entry -> ui.gui:main
   config.py         # paths, settings
-  pm3/
+  pm3/              # UI-agnostic backend (shared with the simulator)
     client.py       # pm3 subprocess driver (persistent session, multi-transport)
     transport.py    # USB / Bluetooth / WiFi-TCP connection specs + discovery
-    mock.py         # realistic simulator backend
+    mock.py         # simulator backend (opt-in via PM5APP_MOCK=1)
     commands.py     # read/clone/emulate/dump command builders
     parsers.py      # parse client output -> structured data
     classify.py     # card security database + clone/crack assessment
     wiegand.py      # Wiegand H10301 encode/decode
     models.py       # Tag / TagTech / CommandResult
   db/tagdb.py       # JSON tag database (atomic writes)
-  screens/          # home(dashboard), lf, hf, mifare, classify, tagdb,
-                    # connection, wiegand, ndef, sniff, tune, console, settings
-  widgets/          # status bar, menu, tile, difficulty meter
+  ui/               # the graphical front-end
+    gui.py          # app loop, screen stack, async worker, status bar
+    fb.py           # framebuffer (/dev/fb0) output backend
+    input.py        # evdev keyboard reader + Cardputer keymap
+    theme.py draw.py widgets.py   # palette, primitives, reusable widgets
+    screens/        # home, band, mifare, classify, tagdb, connection,
+                    # wiegand, ndef, sniff, tune, console, settings, modals
 tests/              # parser + tagdb + wiegand + classify unit tests
 ```
 
