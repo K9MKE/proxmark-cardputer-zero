@@ -20,6 +20,10 @@ DEFAULTS = {
     "confirm_wipe": True,
     "sound": False,
     "lf_default_carrier": "T5577",
+    "device_model": "pm5_bwm",  # which Proxmark the user has (transport.DEVICE_MODELS)
+    "last_conn": None,          # last successful ConnSpec, as a dict
+    "bt_mac": "",               # remembered BlueShark/BWM MAC
+    "tcp_host": "192.168.4.1:18888",
 }
 
 

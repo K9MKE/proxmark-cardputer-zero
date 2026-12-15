@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VER="${1:-0.2.0}"
+VER="${1:-0.3.0}"
 PKG="pm5app"
 OUT="$ROOT/dist"
 STAGE="$(mktemp -d)"
@@ -70,7 +70,7 @@ Section: utils
 Priority: optional
 Architecture: all
 Depends: python3, python3-pygame, python3-numpy, python3-evdev
-Recommends: proxmark3
+Recommends: proxmark3, bluez
 Installed-Size: $SIZE
 Maintainer: pm5app
 Description: Graphical Proxmark 3/5 GUI for the M5Stack Cardputer Zero
@@ -83,9 +83,10 @@ EOF
 cat > "$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-# Let human users reach the framebuffer (video) and keyboard (input).
+# Let human users reach the framebuffer (video), keyboard (input), the
+# Proxmark serial device (dialout) and Bluetooth (bluetooth, for BlueShark/BWM).
 for u in $(getent passwd | awk -F: '$3>=1000 && $3<65534 {print $1}'); do
-    usermod -aG video,input,dialout "$u" 2>/dev/null || true
+    usermod -aG video,input,dialout,bluetooth "$u" 2>/dev/null || true
 done
 # Ask APPLaunch to pick up the new entry (best effort; it also rescans/relaunch).
 for u in $(getent passwd | awk -F: '$3>=1000 && $3<65534 {print $1}'); do

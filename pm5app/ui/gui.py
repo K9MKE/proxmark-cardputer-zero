@@ -22,6 +22,14 @@ class Services:
         self.settings = config.Settings()
         self.db = TagDB(config.TAGDB_PATH)
         self.client = PM3Client()
+        # Restore the last successful connection (don't dial yet — the
+        # Connection screen / first command will open the link in a worker).
+        saved = self.settings["last_conn"]
+        if saved and not self.client.mock:
+            from ..pm3.transport import ConnSpec
+            spec = ConnSpec.from_dict(saved)
+            if spec:
+                self.client.spec = spec
         self.battery = 100
         self.field = ""
 

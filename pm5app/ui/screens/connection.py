@@ -1,4 +1,4 @@
-"""Connection manager — USB / Bluetooth / WiFi, graphical."""
+"""Connection manager — pick your Proxmark, then connect over USB / BT / WiFi."""
 from __future__ import annotations
 
 from ..gui import Screen
@@ -14,51 +14,115 @@ class ConnectionScreen(Screen):
     def __init__(self, app):
         super().__init__(app)
         self.bar = ActionBar((6, T.H - 30, T.W - 12, 15),
-                             [("usb", "USB"), ("bt", "BT"),
-                              ("wifi", "WiFi"), ("dc", "Off")])
-        self.log = LogView((6, 46, T.W - 12, T.H - 46 - 32))
-        self.log.write("USB: autodetect. BT: BlueShark MAC.", T.TEXT_DIM)
-        self.log.write("WiFi: remote Proxmark over TCP.", T.TEXT_DIM)
+                             [("model", "Device"), ("usb", "USB"), ("bt", "BT"),
+                              ("wifi", "WiFi"), ("test", "Test"), ("dc", "Off")])
+        self.log = LogView((6, 58, T.W - 12, T.H - 58 - 32))
+        self._model = TR.model_by_key(self.services.settings["device_model"])
+        self.log.write(f"Device: {self._model.label}", T.ACCENT)
+        self.log.write(self._model.note, T.TEXT_DIM)
 
+    # -- actions ---------------------------------------------------------
     def on_action(self, a):
-        if a == "left": self.bar.move(-1)
-        elif a == "right": self.bar.move(1)
+        if a == "left":
+            self.bar.move(-1)
+        elif a == "right":
+            self.bar.move(1)
         elif a == "ok":
-            {"usb": self._usb, "bt": self._bt, "wifi": self._wifi,
-             "dc": self._off}[self.bar.current()]()
+            {"model": self._pick_model, "usb": self._usb, "bt": self._bt,
+             "wifi": self._wifi, "test": self._test, "dc": self._off}[self.bar.current()]()
 
+    # -- device model ----------------------------------------------------
+    def _pick_model(self):
+        items = [(m.key, m.label) for m in TR.DEVICE_MODELS]
+        self.app.push(Picker(self.app, "Which Proxmark?", items, self._set_model))
+
+    def _set_model(self, key):
+        self._model = TR.model_by_key(key)
+        self.services.settings["device_model"] = self._model.key
+        self.log.write(f"Device: {self._model.label}", T.ACCENT)
+        ts = ", ".join(t.value for t in self._model.transports)
+        self.log.write(f"Transports: {ts}", T.TEXT_DIM)
+
+    # -- USB -------------------------------------------------------------
     def _usb(self):
         specs = TR.discover_usb()
         if not specs:
-            self.log.write("No USB device found.", T.BAD); return
+            self.log.write("No USB serial device. Plug in & check cable.", T.BAD)
+            self.log.write("Expect /dev/ttyACM0 on the Cardputer USB-A port.", T.TEXT_DIM)
+            return
+        if len(specs) == 1:
+            self._apply(specs[0]); return
         items = [(str(i), s.label) for i, s in enumerate(specs)]
         self.app.push(Picker(self.app, "USB device", items,
                              lambda i: self._apply(specs[int(i)])))
 
+    # -- Bluetooth (BlueShark / BWM) ------------------------------------
     def _bt(self):
-        self.log.write("Scanning Bluetooth…", T.WARN)
-        self.app.run_async(TR.scan_bluetooth, self._bt_choose)
+        if TR.Transport.BT not in self._model.transports:
+            self.log.write(f"{self._model.label} has no Bluetooth.", T.WARN); return
+        self.log.write("Scanning Bluetooth (~10s)…", T.WARN)
+        self.app.run_async(lambda: TR.scan_bluetooth(model=self._model),
+                           self._bt_choose)
 
     def _bt_choose(self, specs):
         items = [(str(i), s.label) for i, s in enumerate(specs)]
+        saved = self.services.settings["bt_mac"]
+        if saved:
+            items.append(("saved", f"Saved: {saved}"))
         items.append(("manual", "Enter MAC…"))
+        if not specs:
+            self.log.write("Nothing found. Is the BlueShark powered?", T.WARN)
+            self.log.write("Blue LED should blink. PIN is 1234.", T.TEXT_DIM)
+
         def pick(i):
             if i == "manual":
-                self.app.push(NameInput(self.app, "BlueShark MAC:", "",
-                              lambda m: m and self._apply(TR.make_bt(m))))
+                self.app.push(NameInput(self.app, "BlueShark MAC:",
+                              saved or "AA:BB:CC:DD:EE:FF",
+                              lambda m: m and self._bt_pair_connect(TR.make_bt(m))))
+            elif i == "saved":
+                self._bt_pair_connect(TR.make_bt(saved))
             else:
-                self._apply(specs[int(i)])
+                self._bt_pair_connect(specs[int(i)])
         self.app.push(Picker(self.app, "Bluetooth", items, pick))
 
+    def _bt_pair_connect(self, spec):
+        # A bound rfcomm device path needs no pairing step here.
+        if spec.port.startswith("/dev/"):
+            self._apply(spec); return
+        if spec.mac:
+            self.services.settings["bt_mac"] = spec.mac
+        self.log.write(f"Pairing {spec.mac or spec.port} (PIN {self._model.bt_pin})…",
+                       T.WARN)
+        self.app.run_async(
+            lambda: TR.pair_bluetooth(spec.mac or spec.port, pin=self._model.bt_pin),
+            lambda pr: self._after_pair(spec, pr))
+
+    def _after_pair(self, spec, pr):
+        for ln in pr.log:
+            self.log.write(ln, T.TEXT_DIM)
+        if pr.ok:
+            self.log.write("Paired/trusted. Connecting…", T.GOOD)
+        else:
+            self.log.write(pr.hint or "Pairing uncertain — trying anyway…", T.WARN)
+        # Try the native bt: connection regardless; the client re-triggers pairing
+        # on many stacks and will report a clear error if the link really failed.
+        self._apply(spec)
+
+    # -- WiFi / network --------------------------------------------------
     def _wifi(self):
-        self.app.push(NameInput(self.app, "Host:port (remote pm3):",
-                      "192.168.4.1:18888",
-                      lambda h: h and self._apply(TR.make_tcp(h))))
+        default = self.services.settings["tcp_host"]
+        self.app.push(NameInput(self.app, "Remote pm3 host:port:", default,
+                      self._wifi_apply))
 
-    def _off(self):
-        self.services.client.close()
-        self.log.write("Disconnected.", T.TEXT_DIM)
+    def _wifi_apply(self, host):
+        if not host:
+            return
+        self.services.settings["tcp_host"] = host
+        self.log.write("TCP needs a host bridging the Proxmark (ser2net/socat).",
+                       T.TEXT_DIM)
+        self._apply(TR.make_tcp(host))
 
+    # -- connect / test / off -------------------------------------------
     def _apply(self, spec):
         self.log.write(f"Connecting {spec.label}…", T.WARN)
         self.app.run_async(lambda: self.services.client.set_connection(spec),
@@ -67,16 +131,63 @@ class ConnectionScreen(Screen):
     def _done(self, spec, res):
         if res.ok:
             self.log.write(f"Connected: {spec.label}", T.GOOD)
+            self.services.settings["last_conn"] = spec.to_dict()
+            # Pull a quick identity line so the user sees it's really talking.
+            self.app.run_async(self.services.client.test, self._show_id)
         else:
             self.log.write(f"Failed: {res.error or 'no response'}", T.BAD)
+            self._diag(spec)
 
+    def _show_id(self, res):
+        for ln in (res.raw or "").splitlines():
+            s = ln.strip()
+            if any(k in s.lower() for k in ("proxmark", "os:", "hw:", "fpga",
+                                            "uc:", "arm", "bootrom", "flash")):
+                self.log.write(s[:46], T.TEXT)
+
+    def _diag(self, spec):
+        t = spec.transport
+        if t is TR.Transport.USB:
+            self.log.write("Check: cable, 'ls /dev/ttyACM*', dialout group.", T.TEXT_DIM)
+        elif t is TR.Transport.BT:
+            self.log.write("Check: BlueShark powered, paired (PIN 1234), in range.",
+                           T.TEXT_DIM)
+        else:
+            self.log.write("Check: host reachable, ser2net running, port open.",
+                           T.TEXT_DIM)
+
+    def _test(self):
+        if self.services.client.mock:
+            self.log.write("Simulator active (no hardware).", T.WARN); return
+        self.log.write("Testing link (hw status)…", T.WARN)
+        self.app.run_async(self.services.client.test, self._test_done)
+
+    def _test_done(self, res):
+        if res.ok:
+            self.log.write("Link OK.", T.GOOD)
+            self._show_id(res)
+        else:
+            self.log.write(f"No link: {res.error or 'no response'}", T.BAD)
+
+    def _off(self):
+        self.services.client.close()
+        self.log.write("Disconnected.", T.TEXT_DIM)
+
+    # -- draw ------------------------------------------------------------
     def draw(self, surf):
         draw.text(surf, "Connection", (8, 17), 11, T.CAT["sys"], bold=True)
+        draw.text_clip(surf, self._model.label, (8, 30), T.W - 16, 10,
+                       T.ACCENT, bold=True)
         c = self.services.client
-        online = c.connected
-        draw.dot(surf, (12, 36), 3, T.GOOD if online else T.BAD)
-        label = "Simulator (DEMO)" if c.mock else (c.spec.label if c.spec else "-")
-        draw.text_clip(surf, label, (20, 31), T.W - 30, 12, T.TEXT, bold=True)
+        online = c.connected and not c.mock
+        draw.dot(surf, (12, 48), 3, T.GOOD if online else (T.WARN if c.mock else T.BAD))
+        if c.mock:
+            label = "Simulator (DEMO)"
+        elif c.spec:
+            label = f"{c.spec.icon} · {c.spec.label}"
+        else:
+            label = "Not connected"
+        draw.text_clip(surf, label, (20, 43), T.W - 30, 12, T.TEXT, bold=True)
         self.log.draw(surf)
         self.bar.draw(surf)
         action_hints(surf, [("Z/C", "pick"), ("Enter", "go"), ("Esc", "back")])

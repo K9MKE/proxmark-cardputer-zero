@@ -22,6 +22,7 @@ whole GUI is usable for development and demos without hardware.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import threading
 import time
@@ -102,15 +103,41 @@ class PM3Client:
             if self._proc and self._proc.poll() is None:
                 return CommandResult("connect", True, "already connected")
             try:
+                # Documented form: `proxmark3 -p <port>` / `pm3 -p <port>`,
+                # where <port> is a device path, bt:<mac>, or tcp:host:port.
                 self._proc = subprocess.Popen(
-                    [self.binary, self.spec.port],
+                    [self.binary, "-p", self.spec.port],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, bufsize=1,
                 )
             except Exception as e:  # noqa: BLE001
                 return CommandResult("connect", False, "", error=str(e))
-        self._read_until_prompt(timeout=self.PROMPT_TIMEOUT)
-        return CommandResult("connect", True, f"connected {self.spec.label}")
+        banner = self._read_until_prompt(timeout=self.PROMPT_TIMEOUT)
+        if self._proc.poll() is not None or "pm3 -->" not in banner:
+            # The client exited or never reached its prompt — surface why.
+            err = self._first_error(banner) or "no response from device"
+            self.close()
+            return CommandResult("connect", False, banner, error=err)
+        return CommandResult("connect", True, f"connected {self.spec.label}\n{banner}")
+
+    @staticmethod
+    def _first_error(text: str) -> str:
+        for ln in text.splitlines():
+            s = ln.strip()
+            if re.search(r"error|fail|not found|no such|cannot|timeout|refused",
+                         s, re.I):
+                return s[:120]
+        return ""
+
+    def test(self) -> CommandResult:
+        """Verify a live link and return the device's hw status/version."""
+        if self.mock:
+            return self._mockbackend.run("hw version")
+        if not self.connected:
+            r = self.connect()
+            if not r.ok:
+                return r
+        return self.run("hw status")
 
     def close(self) -> None:
         if self.mock:
