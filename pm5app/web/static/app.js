@@ -45,9 +45,9 @@ function outBox(r) {
 }
 
 /* ---------- status bar ---------- */
-async function refreshStatus() {
+async function refreshStatus(full) {
   try {
-    const s = await api("/status");
+    const s = await api("/status" + (full ? "?full=1" : ""));
     $("#connDot").classList.toggle("on", s.connected);
     $("#connLabel").textContent = s.connected
       ? `${s.backend} · ${s.label} · ${s.library_count} saved`
@@ -78,7 +78,7 @@ TABS.device = async () => {
       <div class="row"><span class="k">Library</span><span class="v" id="devLib">—</span></div>
       <p class="note">This page is hosted by your Cardputer. It drives the same
        <b>pm3</b> client the on-device app uses — the phone and the Cardputer share one link.</p></div>`;
-  const s = await refreshStatus();
+  const s = await refreshStatus(true);   // Device tab: pull full hw status once
   $("#devLib").textContent = (s?.library_count ?? 0) + " saved cards";
   if ($("#devVer")) $("#devVer").textContent = "v" + (s?.version ?? "?");
   const d = s?.device?.raw || "";

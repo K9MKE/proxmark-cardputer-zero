@@ -67,7 +67,10 @@ class PM3Client:
         # rather than silently simulating.
         self.mock = force_mock
         self._proc: Optional[subprocess.Popen] = None
-        self._lock = threading.Lock()
+        # Reentrant: connect() holds it across its whole drain so no other
+        # thread (e.g. the web /status poller) can read the pm3 stream at the
+        # same time, yet connect() can still call _run_once() for the warm-up.
+        self._lock = threading.RLock()
         self._mockbackend = None
         if self.mock:
             from .mock import MockPM3
@@ -108,6 +111,12 @@ class PM3Client:
         if self.spec is None:
             return CommandResult("connect", False, "",
                                  error="No Proxmark device found (USB/BT/WiFi)")
+        # Hold the lock across the ENTIRE connect (spawn + drain + warm-up).
+        # Otherwise another thread — e.g. the web /status poller calling run()
+        # — reads the pm3 stdout fd at the same time as our connect drain, the
+        # bytes get split between the two readers, and both see "no prompt".
+        # That concurrent-read race is the real cause of the BLE flakiness:
+        # 0.4s bogus completions and one command's output leaking into the next.
         with self._lock:
             if self._proc and self._proc.poll() is None:
                 return CommandResult("connect", True, "already connected")
@@ -135,28 +144,28 @@ class PM3Client:
             except Exception as e:  # noqa: BLE001
                 _log(f"CONNECT spawn-fail: {e}")
                 return CommandResult("connect", False, "", error=str(e))
-        # BLE GATT setup is a lot slower to reach the prompt than USB serial,
-        # especially on the first connect — give it room. And during connect a
-        # silence gap is NOT completion (pm3 is still opening the link), so we
-        # wait for the real prompt rather than bailing on idle (idle_done=False).
-        ctimeout = 60.0 if self.spec.port.startswith("ble:") else self.PROMPT_TIMEOUT
-        banner, saw_prompt = self._drain(timeout=ctimeout, idle_done=False)
-        if self._proc.poll() is not None or not saw_prompt:
-            # The client exited or never reached its prompt — surface why.
-            err = self._first_error(banner) or "no response from device"
-            # Log the full banner so the user's pm5app.log shows the real cause.
-            _log(f"CONNECT fail: {err}\n--- pm3 banner ---\n{banner.strip()[-800:]}")
-            self.close()
-            return CommandResult("connect", False, banner, error=err)
-        _log(f"CONNECT ok: {self.spec.label}")
-        if self._is_ble:
-            # Let the freshly-opened BLE link settle, then prime it with a
-            # throwaway command. The first round-trip after connect is the one
-            # that usually gets dropped; absorbing it here means the caller's
-            # first real command lands cleanly. (Lock is already released.)
-            time.sleep(1.2)
-            self._run_once("hw status", 15.0)
-        return CommandResult("connect", True, f"connected {self.spec.label}\n{banner}")
+            # BLE GATT setup is a lot slower to reach the prompt than USB
+            # serial, especially on the first connect — give it room. During
+            # connect a silence gap is NOT completion (pm3 is still opening the
+            # link), so wait for the real prompt (idle_done=False).
+            ctimeout = 60.0 if self.spec.port.startswith("ble:") else self.PROMPT_TIMEOUT
+            banner, saw_prompt = self._drain(timeout=ctimeout, idle_done=False)
+            if self._proc.poll() is not None or not saw_prompt:
+                err = self._first_error(banner) or "no response from device"
+                _log(f"CONNECT fail: {err}\n--- pm3 banner ---\n"
+                     f"{banner.strip()[-800:]}")
+                self.close()   # RLock: safe to re-enter
+                return CommandResult("connect", False, banner, error=err)
+            _log(f"CONNECT ok: {self.spec.label}")
+            if self._is_ble:
+                # Let the freshly-opened BLE link settle, then prime it with a
+                # throwaway command so the caller's first real command isn't the
+                # one that gets dropped. Still under the lock (RLock), so no
+                # other thread races the fd during the warm-up either.
+                time.sleep(1.2)
+                self._run_once("hw status", 15.0)
+            return CommandResult("connect", True,
+                                 f"connected {self.spec.label}\n{banner}")
 
     @staticmethod
     def _first_error(text: str) -> str:

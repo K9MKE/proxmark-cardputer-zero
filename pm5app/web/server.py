@@ -118,7 +118,11 @@ class _Handler(BaseHTTPRequestHandler):
     # -- GET API -----------------------------------------------------------
     def _api_get(self, path):
         if path == "/api/status":
-            return self._status()
+            # Only run a real `hw status` round-trip when explicitly asked
+            # (?full=1, used by the Device tab on load). The periodic poller
+            # uses the light form so it doesn't hammer the slow BLE link.
+            full = "full=1" in (urlparse(self.path).query or "")
+            return self._status(full=full)
         if path == "/api/features":
             return self._json(C.FEATURE_MAP)
         if path == "/api/library":
@@ -134,11 +138,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._json({"ok": False, "error": "unknown endpoint"}, 404)
 
-    def _status(self):
+    def _status(self, full: bool = False):
         c = self.svc.client
         info = {}
-        if c.connected:
-            r = c.run("hw status", timeout=15)
+        if full and c.connected:
+            r = c.run("hw status", timeout=20)
             info = {"ok": r.ok, "raw": P.strip_ansi(r.raw)[-1500:]}
         self._json({
             "version": getattr(self.svc, "version", "?"),
