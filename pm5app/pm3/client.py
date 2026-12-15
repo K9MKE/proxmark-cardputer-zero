@@ -150,10 +150,14 @@ class PM3Client:
                 # Binary, unbuffered: the interactive prompt ("pm5 --> ") is
                 # printed WITHOUT a trailing newline, so line-based reads would
                 # block forever. We drain the raw fd with select instead.
+                # The prebuilt client is a Qt build; in our headless framebuffer
+                # it prints "Could not find the Qt platform plugin wayland".
+                # Force the offscreen platform so Qt never hunts for a display.
+                env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
                 self._proc = subprocess.Popen(
                     argv,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, bufsize=0,
+                    stderr=subprocess.STDOUT, bufsize=0, env=env,
                 )
             except Exception as e:  # noqa: BLE001
                 _log(f"CONNECT spawn-fail: {e}")
@@ -163,7 +167,11 @@ class PM3Client:
             # connect a silence gap is NOT completion (pm3 is still opening the
             # link), so wait for the real prompt (idle_done=False).
             ctimeout = 60.0 if self.spec.port.startswith("ble:") else self.PROMPT_TIMEOUT
-            banner, saw_prompt = self._drain(timeout=ctimeout, idle_done=False)
+            # If pm3 prints a fatal line (handshake failed, link busy, bad port)
+            # it then just sits there — bail immediately on that instead of
+            # waiting out the whole 60s window.
+            banner, saw_prompt = self._drain(timeout=ctimeout, idle_done=False,
+                                             fail_re=self._CONNECT_FAIL_RE)
             if self._proc.poll() is not None or not saw_prompt:
                 err = self._first_error(banner) or "no response from device"
                 _log(f"CONNECT fail: {err}\n--- pm3 banner ---\n"
@@ -315,8 +323,13 @@ class PM3Client:
     # also treat an idle stream (pm3 waiting for input) as command-complete.
     _PROMPT = b"-->"
     _IDLE = 0.4          # seconds of silence that means "command finished"
+    # Fatal lines pm3 prints during a failed connect, after which it just hangs.
+    _CONNECT_FAIL_RE = re.compile(
+        rb"Communicating with Proxmark3 device failed|"
+        rb"cannot connect to|resource busy|invalid serial port|"
+        rb"ERROR:.*serial port", re.I)
 
-    def _drain(self, timeout: float, idle_done: bool = True):
+    def _drain(self, timeout: float, idle_done: bool = True, fail_re=None):
         """Read the pm3 stream until the prompt reprints or it goes quiet.
 
         Returns (decoded_text, saw_prompt). Robust to the newline-less prompt
@@ -358,6 +371,10 @@ class PM3Client:
                 # Prompt reprinted after this command's output -> done.
                 if self._PROMPT in buf.rsplit(b"\n", 1)[-1]:
                     saw_prompt = True
+                    break
+                # A fatal connect line means pm3 won't reach a prompt — stop now
+                # instead of waiting out the full timeout.
+                if fail_re is not None and fail_re.search(buf):
                     break
             elif got_any and idle_done:
                 # Quiet after producing output: pm3 is idle at its prompt.
