@@ -36,19 +36,30 @@ echo "Installing Python dependency (textual) into the venv…"
 "$HERE/.venv/bin/pip" install -q -r "$HERE/requirements.txt"
 
 # --- 3. proxmark3 client --------------------------------------------------
+# Official RRG/Iceman build dependencies (Debian/Ubuntu/Raspberry Pi OS).
+PM3_DEPS="git ca-certificates build-essential pkg-config libreadline-dev \
+gcc-arm-none-eabi libnewlib-dev qt6-base-dev libbz2-dev liblz4-dev zlib1g-dev \
+libbluetooth-dev libpython3-dev libssl-dev libgd-dev"
+
 if ! command -v pm3 >/dev/null && ! command -v proxmark3 >/dev/null; then
+    if command -v apt-get >/dev/null; then
+        echo "Installing proxmark3 build dependencies (incl. liblz4-dev)…"
+        $SUDO apt-get update
+        # --no-install-recommends keeps it lean; matches the official docs.
+        $SUDO apt-get install -y --no-install-recommends $PM3_DEPS
+    fi
     cat <<'MSG'
 
-NOTE: the proxmark3 client (pm3) was not found.
-Build it once for the Proxmark5 with:
+Build deps are installed. Now build the client for the Proxmark5:
 
-  sudo apt-get install -y git build-essential libreadline-dev \
-       libpcsclite-dev libssl-dev libgd-dev pkg-config libnfc-dev
   git clone https://github.com/RfidResearchGroup/proxmark3.git
   cd proxmark3
   echo "PLATFORM=PM5" > Makefile.platform     # <-- Proxmark5 target
   make clean && make -j"$(nproc)"
   sudo make install
+
+Tip: if you only need the client on the Cardputer (firmware flashed elsewhere),
+`make clean && make client -j"$(nproc)"` is faster and skips the ARM toolchain.
 
 The app runs in SIMULATOR mode until pm3 and a device are present.
 MSG

@@ -113,13 +113,21 @@ pm5app-launch         # installed to /usr/local/bin
 bash run.sh
 ```
 
-Build the `pm3` client once for the Proxmark5 (the installer prints this too):
+Build the `pm3` client once for the Proxmark5 (`install.sh` installs these deps
+automatically; listed here for reference):
 
 ```bash
+# Official RRG/Iceman build dependencies (Debian/Ubuntu/Raspberry Pi OS)
+sudo apt-get install --no-install-recommends -y \
+  git ca-certificates build-essential pkg-config libreadline-dev \
+  gcc-arm-none-eabi libnewlib-dev qt6-base-dev libbz2-dev liblz4-dev \
+  zlib1g-dev libbluetooth-dev libpython3-dev libssl-dev libgd-dev
+
 git clone https://github.com/RfidResearchGroup/proxmark3.git
 cd proxmark3
 echo "PLATFORM=PM5" > Makefile.platform
 make clean && make -j"$(nproc)" && sudo make install
+# Client only (firmware flashed elsewhere)? Faster:  make clean && make client -j"$(nproc)"
 ```
 
 ### Run at boot on the LCD
