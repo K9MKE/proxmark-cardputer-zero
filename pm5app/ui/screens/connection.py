@@ -52,7 +52,7 @@ class ConnectionScreen(Screen):
         specs = TR.discover_usb()
         if not specs:
             self.log.write("No USB serial device found.", T.BAD)
-            self.log.write("Set the USB Switch to HOST mode (left slider).", T.WARN)
+            self.log.write("Set the USB Switch to HOST mode (right slider).", T.WARN)
             self.log.write("Use USB-A or USB-C1 (host), not USB-C2 (charge).", T.TEXT_DIM)
             self.log.write("Then check: ls /dev/ttyACM*", T.TEXT_DIM)
             return
@@ -156,8 +156,15 @@ class ConnectionScreen(Screen):
     # -- connect / test / off -------------------------------------------
     def _apply(self, spec):
         self.log.write(f"Connecting {spec.label}…", T.WARN)
-        self.app.run_async(lambda: self.services.client.set_connection(spec),
-                           lambda r: self._done(spec, r))
+
+        def work():
+            # For BLE, make sure P4wnP1/bluealsa isn't holding the controller
+            # at connect time (not just at scan time) — this is what the manual
+            # `systemctl stop P4wnP1` then `pm3 -p ble:…` did by hand.
+            if spec.port.startswith("ble:"):
+                TR.free_bt_controller()
+            return self.services.client.set_connection(spec)
+        self.app.run_async(work, lambda r: self._done(spec, r))
 
     def _done(self, spec, res):
         if res.ok:
@@ -167,6 +174,12 @@ class ConnectionScreen(Screen):
             self.app.run_async(self.services.client.test, self._show_id)
         else:
             self.log.write(f"Failed: {res.error or 'no response'}", T.BAD)
+            # Show the last couple of real pm3 output lines — the actual reason.
+            for ln in reversed((res.raw or "").splitlines()):
+                s = ln.strip()
+                if s and not s.endswith("-->"):
+                    self.log.write(s[:46], T.TEXT_DIM)
+                    break
             self._diag(spec)
 
     def _show_id(self, res):

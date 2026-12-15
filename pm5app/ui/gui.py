@@ -33,26 +33,46 @@ class Services:
         self.battery = 100
         self.field = ""
         self.web = None
+        self.web_error = ""
         if self.settings["web_enabled"]:
             self.start_web()
 
     def start_web(self) -> bool:
-        """Start the optional phone web UI; returns True if it's listening."""
+        """Start the optional phone web UI; returns True if it's listening.
+
+        The Cardputer's P4wnP1 image often already serves a web UI on 8080/80,
+        so the requested port may be taken. Rather than silently failing (the
+        toggle looked dead), we try the chosen port and a few fallbacks, record
+        the one that worked, and keep a human-readable error if none did.
+        """
+        self.web_error = ""
         try:
             from ..web import WebServer
-            if self.web is None:
-                self.web = WebServer(self, int(self.settings["web_port"]))
-            ok = self.web.start()
-            if ok:
-                self.settings["web_enabled"] = True
-            return ok
         except Exception as e:  # noqa: BLE001
-            config.log(f"WEB start exc: {e}")
+            self.web_error = f"import failed: {e}"
+            config.log(f"WEB import exc: {e}")
             return False
+        want = int(self.settings["web_port"])
+        for port in [want, 8080, 8088, 8090, 8800, 9090][:6]:
+            try:
+                self.web = WebServer(self, port)
+                if self.web.start():
+                    self.settings["web_port"] = port
+                    self.settings["web_enabled"] = True
+                    return True
+            except Exception as e:  # noqa: BLE001
+                self.web_error = str(e)
+                config.log(f"WEB start exc :{port}: {e}")
+        self.web = None
+        self.web_error = self.web_error or f"port {want} busy (P4wnP1 web UI?)"
+        config.log(f"WEB start failed: {self.web_error}")
+        return False
 
     def stop_web(self) -> None:
         if self.web:
             self.web.stop()
+            self.web = None
+        self.web_error = ""
         self.settings["web_enabled"] = False
 
     def web_url(self) -> str:

@@ -113,10 +113,16 @@ class PM3Client:
                 return CommandResult("connect", True, "already connected")
             try:
                 # Documented form: `proxmark3 -p <port>` / `pm3 -p <port>`,
-                # where <port> is a device path, bt:<mac>, or tcp:host:port.
-                # --wait lets the client grab the device as soon as the node
-                # appears (the Proxmark's brief post-plug window needs it).
-                argv = [self.binary, "-p", self.spec.port, "--wait"]
+                # where <port> is a device path, ble:<mac>, bt:<mac>, or
+                # tcp:host:port.
+                argv = [self.binary, "-p", self.spec.port]
+                # --wait polls for a *serial port node* to appear; it only
+                # makes sense for a /dev/tty* path. On a ble:/bt:/tcp: port
+                # that node never shows up, so --wait just burns the whole
+                # timeout and the connect looks like "no response". The manual
+                # `pm3 -p ble:<mac>` that worked for the BWM used no --wait.
+                if self.spec.port.startswith("/dev/"):
+                    argv.append("--wait")
                 _log(f"CONNECT {' '.join(argv)}")
                 # Binary, unbuffered: the interactive prompt ("pm5 --> ") is
                 # printed WITHOUT a trailing newline, so line-based reads would
@@ -129,11 +135,15 @@ class PM3Client:
             except Exception as e:  # noqa: BLE001
                 _log(f"CONNECT spawn-fail: {e}")
                 return CommandResult("connect", False, "", error=str(e))
-        banner, saw_prompt = self._drain(timeout=self.PROMPT_TIMEOUT)
+        # BLE GATT setup is a lot slower to reach the prompt than USB serial,
+        # especially on the first connect — give it room.
+        ctimeout = 60.0 if self.spec.port.startswith("ble:") else self.PROMPT_TIMEOUT
+        banner, saw_prompt = self._drain(timeout=ctimeout)
         if self._proc.poll() is not None or not saw_prompt:
             # The client exited or never reached its prompt — surface why.
             err = self._first_error(banner) or "no response from device"
-            _log(f"CONNECT fail: {err}")
+            # Log the full banner so the user's pm5app.log shows the real cause.
+            _log(f"CONNECT fail: {err}\n--- pm3 banner ---\n{banner.strip()[-800:]}")
             self.close()
             return CommandResult("connect", False, banner, error=err)
         _log(f"CONNECT ok: {self.spec.label}")

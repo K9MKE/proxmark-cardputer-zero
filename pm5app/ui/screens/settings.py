@@ -54,10 +54,13 @@ class SettingsScreen(Screen):
                  f"Saved cards: {len(self.services.db)}"]
         if self.services.web and self.services.web.running:
             lines.append(f"Phone: {self.services.web_url()}")
+        elif getattr(self.services, "web_error", ""):
+            lines.append(f"Web UI: {self.services.web_error}")
         else:
             lines.append("Phone web UI: off")
         for line in lines:
-            draw.text_clip(surf, line, (8, y), T.W - 16, 10,
-                           T.GOOD if line.startswith("Phone:") else T.TEXT_DIM)
+            col = T.GOOD if line.startswith("Phone:") else (
+                T.BAD if line.startswith("Web UI:") else T.TEXT_DIM)
+            draw.text_clip(surf, line, (8, y), T.W - 16, 10, col)
             y += 12
         action_hints(surf, [("F/X", "pick"), ("Enter", "toggle"), ("Esc", "back")])

@@ -79,7 +79,7 @@ normally and **Fn + F/X/Z/C** moves the cursor.
 
 | Transport | How it connects | Port string handed to `pm3` |
 |-----------|-----------------|------------------------------|
-| **USB** | Autodetects the Proxmark on the Cardputer's USB-A host port | `/dev/ttyACM0` (or `/dev/ttyUSB0`) |
+| **USB** | Autodetects the Proxmark on the Cardputer's USB-A host port (set the **USB Switch to HOST** so the internal hub enumerates) | `/dev/ttyACM0` (or `/dev/ttyUSB0`) |
 | **Bluetooth** | Proxmark **BlueShark** add-on — scan with `bluetoothctl` or type the MAC | `bt:AA:BB:CC:DD:EE:FF` (or a bound `/dev/rfcomm0`) |
 | **WiFi / network** | A remote Proxmark bridged over the network (via `ser2net`/`socat`, or a wireless serial module) | `tcp:host:port` |
 
