@@ -151,6 +151,7 @@ class _Handler(BaseHTTPRequestHandler):
             "label": getattr(c.spec, "label", "—"),
             "library_count": len(self.svc.db),
             "web_port": self.svc.settings["web_port"],
+            "battery": getattr(c, "last_battery", {}) or {},
             "device": info,
         })
 

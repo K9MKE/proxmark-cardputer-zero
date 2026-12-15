@@ -72,6 +72,11 @@ class PM3Client:
         # same time, yet connect() can still call _run_once() for the warm-up.
         self._lock = threading.RLock()
         self._mockbackend = None
+        # Back-off so an auto-reconnect (triggered by each queued command) can't
+        # hammer pm3 in a tight loop when the device is down/busy/out of battery.
+        self._fail_at = 0.0          # when the last connect failed
+        self._backoff = 0.0          # seconds to wait before the next auto-try
+        self.last_battery: dict = {}  # latest parsed Proxmark/BWM battery
         if self.mock:
             from .mock import MockPM3
             self._mockbackend = MockPM3()
@@ -102,7 +107,7 @@ class PM3Client:
             self._mockbackend = MockPM3()
         return self.connect()
 
-    def connect(self) -> CommandResult:
+    def connect(self, _internal: bool = False) -> CommandResult:
         if self.mock:
             return self._mockbackend.run("hw version")
         if not self.binary:
@@ -111,6 +116,15 @@ class PM3Client:
         if self.spec is None:
             return CommandResult("connect", False, "",
                                  error="No Proxmark device found (USB/BT/WiFi)")
+        # Auto-reconnects (from queued commands) honour a growing back-off so a
+        # down/busy device isn't hammered. A user-initiated connect (_internal
+        # False) always attempts and clears the back-off.
+        if _internal and self._backoff:
+            wait = self._backoff - (time.time() - self._fail_at)
+            if wait > 0:
+                return CommandResult("connect", False, "",
+                                     error=f"backing off {wait:.0f}s after a "
+                                           "failed connect")
         # Hold the lock across the ENTIRE connect (spawn + drain + warm-up).
         # Otherwise another thread — e.g. the web /status poller calling run()
         # — reads the pm3 stdout fd at the same time as our connect drain, the
@@ -155,17 +169,37 @@ class PM3Client:
                 _log(f"CONNECT fail: {err}\n--- pm3 banner ---\n"
                      f"{banner.strip()[-800:]}")
                 self.close()   # RLock: safe to re-enter
+                # Grow the back-off (3s → 6 → 12 → 24 → cap 30s) so queued
+                # commands don't re-trigger connect in a tight loop.
+                self._fail_at = time.time()
+                self._backoff = min(max(self._backoff * 2, 3.0), 30.0)
+                self._maybe_battery(banner)
                 return CommandResult("connect", False, banner, error=err)
             _log(f"CONNECT ok: {self.spec.label}")
+            self._backoff = 0.0      # connected — clear any back-off
+            self._maybe_battery(banner)
             if self._is_ble:
                 # Let the freshly-opened BLE link settle, then prime it with a
                 # throwaway command so the caller's first real command isn't the
                 # one that gets dropped. Still under the lock (RLock), so no
                 # other thread races the fd during the warm-up either.
                 time.sleep(1.2)
-                self._run_once("hw status", 15.0)
+                warm = self._run_once("hw status", 15.0)
+                self._maybe_battery(warm.raw)
             return CommandResult("connect", True,
                                  f"connected {self.spec.label}\n{banner}")
+
+    def _maybe_battery(self, text: str) -> None:
+        """Parse Proxmark/BWM battery from any output and remember it."""
+        try:
+            from .parsers import parse_battery
+            b = parse_battery(text or "")
+            if b:
+                self.last_battery = b
+                if b.get("critical"):
+                    _log(f"BATTERY critical: {b}")
+        except Exception:  # noqa: BLE001
+            pass
 
     @staticmethod
     def _first_error(text: str) -> str:
@@ -247,7 +281,7 @@ class PM3Client:
             if not self._proc or self._proc.poll() is not None:
                 self._lock.release()
                 try:
-                    self.connect()
+                    self.connect(_internal=True)   # honour back-off
                 finally:
                     self._lock.acquire()
             if not self._proc or self._proc.poll() is not None:
@@ -270,6 +304,8 @@ class PM3Client:
         ok = err is None
         _log(f"RUN {command!r} ok={ok} dur={dur:.1f}s "
              f"lines={raw.count(chr(10))} err={err or '-'}")
+        if "hw status" in command or re.search(r"batt", raw, re.I):
+            self._maybe_battery(raw)
         return CommandResult(command, ok, raw, error=err, duration=dur)
 
     # -- low level reader --------------------------------------------------

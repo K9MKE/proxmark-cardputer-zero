@@ -191,6 +191,22 @@ class ConnectionScreen(Screen):
             if any(k in s.lower() for k in ("proxmark", "os:", "hw:", "fpga",
                                             "uc:", "arm", "bootrom", "flash")):
                 self.log.write(s[:46], T.TEXT)
+        self._show_battery()
+
+    def _show_battery(self):
+        b = getattr(self.services.client, "last_battery", None) or {}
+        if not b:
+            return
+        mv = b.get("mv"); pct = b.get("pct")
+        parts = []
+        if pct is not None: parts.append(f"{pct}%")
+        if mv is not None: parts.append(f"{mv} mV")
+        txt = "Battery: " + " / ".join(parts) if parts else "Battery low"
+        if b.get("critical"):
+            self.log.write(f"⚠ {txt} — CHARGE THE PROXMARK (RF unreliable)", T.BAD)
+        else:
+            col = T.WARN if (pct is not None and pct <= 20) else T.TEXT_DIM
+            self.log.write(txt, col)
 
     def _diag(self, spec):
         t = spec.transport

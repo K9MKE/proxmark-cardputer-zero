@@ -95,6 +95,31 @@ def parse_hf_search(text: str) -> dict[str, Any]:
     return out
 
 
+def parse_battery(text: str) -> dict[str, Any]:
+    """Pull the Proxmark/BWM battery from `hw status` (or a warning line).
+
+    PM5 prints e.g. "Battery: 4100 mV / 95 %", and on a dying pack a line like
+    "critical battery 3315 mV / 1% - powering off". Returns {mv, pct, critical}
+    with whatever it can find; empty dict if no battery info present.
+    """
+    t = strip_ansi(text)
+    out: dict[str, Any] = {}
+    mv = _find(r"(\d{3,5})\s*mV", t)
+    pct = _find(r"(\d{1,3})\s*%", t)
+    if mv:
+        out["mv"] = int(mv)
+    if pct:
+        out["pct"] = int(pct)
+    if re.search(r"critical\s+batt|powering\s+off|low\s+batt", t, re.I):
+        out["critical"] = True
+    # Treat a very low pack as critical even without the word.
+    if out.get("pct") is not None and out["pct"] <= 5:
+        out["critical"] = True
+    elif out.get("mv") is not None and out["mv"] <= 3400 and "mv" in out:
+        out["critical"] = True
+    return out
+
+
 def parse_hw_tune(text: str) -> dict[str, Any]:
     """Parse `hw tune` antenna voltages."""
     t = strip_ansi(text)

@@ -49,9 +49,12 @@ async function refreshStatus(full) {
   try {
     const s = await api("/status" + (full ? "?full=1" : ""));
     $("#connDot").classList.toggle("on", s.connected);
+    const bat = s.battery && (s.battery.pct != null || s.battery.mv != null)
+      ? " · 🔋" + (s.battery.pct != null ? s.battery.pct + "%" : s.battery.mv + "mV") : "";
     $("#connLabel").textContent = s.connected
-      ? `${s.backend} · ${s.label} · ${s.library_count} saved`
+      ? `${s.backend} · ${s.label}${bat} · ${s.library_count} saved`
       : "not connected — tap Device";
+    if (s.battery && s.battery.critical) toast("⚠ Proxmark battery critical — charge it", "err");
     return s;
   } catch { $("#connLabel").textContent = "offline"; }
 }
@@ -74,6 +77,7 @@ TABS.device = async () => {
       <button class="btn ghost" onclick="connectNow()">Reconnect (USB)</button></div>
     <div class="card"><h3>About</h3>
       <div class="row"><span class="k">App version</span><span class="v" id="devVer">—</span></div>
+      <div class="row"><span class="k">Battery</span><span class="v" id="devBat">—</span></div>
       <div class="row"><span class="k">Client</span><span class="v">Iceman pm3 (PM5)</span></div>
       <div class="row"><span class="k">Library</span><span class="v" id="devLib">—</span></div>
       <p class="note">This page is hosted by your Cardputer. It drives the same
@@ -81,6 +85,16 @@ TABS.device = async () => {
   const s = await refreshStatus(true);   // Device tab: pull full hw status once
   $("#devLib").textContent = (s?.library_count ?? 0) + " saved cards";
   if ($("#devVer")) $("#devVer").textContent = "v" + (s?.version ?? "?");
+  if ($("#devBat")) {
+    const b = s?.battery || {};
+    const el = $("#devBat");
+    if (b.pct != null || b.mv != null) {
+      el.textContent = (b.pct != null ? b.pct + "%" : "") +
+        (b.mv != null ? (b.pct != null ? " · " : "") + b.mv + " mV" : "") +
+        (b.critical ? "  ⚠ charge!" : "");
+      el.style.color = b.critical ? "var(--red)" : (b.pct != null && b.pct <= 20 ? "var(--amber)" : "");
+    } else { el.textContent = "—"; }
+  }
   const d = s?.device?.raw || "";
   $("#devStatus").innerHTML = s?.connected
     ? `<div class="row"><span class="k">Status</span><span class="v" style="color:var(--green)">Connected</span></div>
