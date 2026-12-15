@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VER="${1:-0.3.2}"
+VER="${1:-0.3.3}"
 PKG="pm5app"
 OUT="$ROOT/dist"
 STAGE="$(mktemp -d)"
@@ -57,7 +57,15 @@ install -m 0644 "$STAGE/usr/share/APPLaunch/applications/pm5app.desktop" \
 # --- udev rule for the Proxmark serial device -----------------------------
 install -d "$STAGE/etc/udev/rules.d"
 cat > "$STAGE/etc/udev/rules.d/77-proxmark.rules" <<'EOF'
-SUBSYSTEM=="tty", ATTRS{idVendor}=="9ac4", MODE="0660", GROUP="dialout"
+# Proxmark3/Proxmark5 (RRG/Iceman). Tell ModemManager to leave the CDC-ACM
+# port alone — otherwise it probes a freshly-plugged Proxmark and resets it,
+# which shows up as "ttyACM0 ... USB disconnect" a few seconds after plug-in.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8f", MODE="0666", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8f", MODE="0666", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+# Proxmark bootloader (DFU) mode.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8e", MODE="0666", ENV{ID_MM_DEVICE_IGNORE}="1"
+# Legacy VID/PID kept for older units.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2d2d", ATTRS{idProduct}=="504d", MODE="0666", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
 EOF
 
 # --- control + maintainer scripts -----------------------------------------
@@ -88,6 +96,16 @@ set -e
 for u in $(getent passwd | awk -F: '$3>=1000 && $3<65534 {print $1}'); do
     usermod -aG video,input,dialout,bluetooth "$u" 2>/dev/null || true
 done
+# ModemManager hijacks a freshly-plugged Proxmark's CDC-ACM port and resets it
+# (enumerate-then-disconnect). The udev rule tells MM to ignore it, but masking
+# MM outright is the reliable fix on a headless RFID box that doesn't use modems.
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now ModemManager 2>/dev/null || true
+    systemctl mask ModemManager 2>/dev/null || true
+fi
+# Apply the new udev rule now, without a reboot.
+udevadm control --reload-rules 2>/dev/null || true
+udevadm trigger 2>/dev/null || true
 # Ask APPLaunch to pick up the new entry (best effort; it also rescans/relaunch).
 for u in $(getent passwd | awk -F: '$3>=1000 && $3<65534 {print $1}'); do
     uid=$(id -u "$u" 2>/dev/null) || continue

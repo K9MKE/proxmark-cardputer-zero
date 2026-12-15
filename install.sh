@@ -101,15 +101,23 @@ MSG
     fi
 fi
 
-# --- 4. udev rule so a non-root user can reach the Proxmark ---------------
+# --- 4. udev rule + ModemManager, so the Proxmark stays connected ----------
+# A freshly-plugged Proxmark enumerates as ttyACM0 then disconnects after a few
+# seconds when ModemManager probes it. Tell MM to ignore the device, and mask MM.
 RULE=/etc/udev/rules.d/77-proxmark.rules
-if [ ! -f "$RULE" ]; then
-    echo "Adding udev rule for the Proxmark serial device…"
-    echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="9ac4", MODE="0660", GROUP="dialout"' \
-        | $SUDO tee "$RULE" >/dev/null
-    $SUDO udevadm control --reload-rules || true
-    $SUDO usermod -aG dialout "$USER" || true
-fi
+echo "Installing Proxmark udev rule (ModemManager-safe)…"
+$SUDO tee "$RULE" >/dev/null <<'RULEEOF'
+SUBSYSTEM=="usb", ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8f", MODE="0666", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8f", MODE="0666", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8e", MODE="0666", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2d2d", ATTRS{idProduct}=="504d", MODE="0666", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+RULEEOF
+$SUDO udevadm control --reload-rules || true
+$SUDO udevadm trigger || true
+$SUDO usermod -aG dialout "$USER" || true
+# Mask ModemManager — not needed on a headless RFID box and it steals the port.
+$SUDO systemctl disable --now ModemManager 2>/dev/null || true
+$SUDO systemctl mask ModemManager 2>/dev/null || true
 
 # --- 5. launcher binary ---------------------------------------------------
 echo "Installing launcher → /usr/local/bin/pm5app-launch"
