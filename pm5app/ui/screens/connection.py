@@ -66,11 +66,19 @@ class ConnectionScreen(Screen):
     def _bt(self):
         if TR.Transport.BT not in self._model.transports:
             self.log.write(f"{self._model.label} has no Bluetooth.", T.WARN); return
-        self.log.write("Scanning Bluetooth (~12s)…", T.WARN)
-        self.app.run_async(lambda: TR.scan_bluetooth(model=self._model),
-                           self._bt_choose)
+        self.log.write("Freeing BT radio + scanning (~12s)…", T.WARN)
+        self.app.run_async(self._bt_scan, self._bt_choose)
 
-    def _bt_choose(self, specs):
+    def _bt_scan(self):
+        freed = TR.free_bt_controller()   # stop P4wnP1/bluealsa if they hold it
+        specs = TR.scan_bluetooth(model=self._model)
+        return (freed, specs)
+
+    def _bt_choose(self, result):
+        freed, specs = result if isinstance(result, tuple) else ([], result)
+        if freed:
+            self.log.write(f"Freed BT: {', '.join(s.split('.')[0] for s in freed)}",
+                           T.TEXT_DIM)
         items = [(str(i), s.label) for i, s in enumerate(specs)]
         saved = self.services.settings["bt_mac"]
         if saved:

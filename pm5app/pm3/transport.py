@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -162,6 +163,34 @@ def unblock_bluetooth() -> None:
     _run(["sudo", "-n", "rfkill", "unblock", "bluetooth"])
 
 
+# Services that seize the BT controller on this hardware (the Cardputer Zero
+# ships a P4wnP1 image). While any of these run, discovery is Rejected (0x0b).
+CONFLICT_SERVICES = ("P4wnP1.service", "bluealsa-aplay.service", "bluealsa.service")
+
+
+def _service_active(name: str) -> bool:
+    _, out = _run(["systemctl", "is-active", name], timeout=4)
+    return out.strip().startswith("active")
+
+
+def free_bt_controller() -> list[str]:
+    """Stop services that hold the BT controller so BlueZ can scan.
+
+    Best-effort and non-interactive: needs passwordless sudo (the package ships
+    a sudoers drop-in for exactly these commands). Returns the services stopped.
+    """
+    stopped = []
+    for svc in CONFLICT_SERVICES:
+        if _service_active(svc):
+            _run(["sudo", "-n", "systemctl", "stop", svc], timeout=8)
+            if not _service_active(svc):
+                stopped.append(svc)
+    if stopped:
+        _run(["sudo", "-n", "systemctl", "restart", "bluetooth"], timeout=10)
+        time.sleep(1.0)
+    return stopped
+
+
 def bt_diagnostics() -> list[tuple[str, bool, str]]:
     """Return (label, ok, detail) checks explaining why BT may see nothing."""
     out: list[tuple[str, bool, str]] = []
@@ -170,6 +199,12 @@ def bt_diagnostics() -> list[tuple[str, bool, str]]:
         out.append(("bluez", False, "not installed — sudo apt install bluez"))
         return out
     out.append(("bluez", True, "installed"))
+    # 2b. a service holding the controller (P4wnP1 / bluealsa)?
+    held = [s for s in CONFLICT_SERVICES if _service_active(s)]
+    if held:
+        name = held[0].replace(".service", "")
+        out.append(("holder", False,
+                    f"{name} owns the radio — sudo systemctl stop {held[0]}"))
     # 2. rfkill soft/hard block?
     if shutil.which("rfkill"):
         _, rk = _run(["rfkill", "list", "bluetooth"])
@@ -243,6 +278,7 @@ def scan_bluetooth(timeout: int = 12, model: DeviceModel | None = None) -> list[
     if not shutil.which("bluetoothctl"):
         return list(discover_rfcomm())
     unblock_bluetooth()
+    free_bt_controller()          # P4wnP1/bluealsa otherwise block discovery
     _run(["bluetoothctl", "power", "on"], timeout=6)
     _run(["bluetoothctl", "agent", "on"], timeout=4)
     # Timed scan; capture the live discovery stream.

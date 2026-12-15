@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VER="${1:-0.3.4}"
+VER="${1:-0.3.5}"
 PKG="pm5app"
 OUT="$ROOT/dist"
 STAGE="$(mktemp -d)"
@@ -68,6 +68,20 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8e", MODE="0666"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2d2d", ATTRS{idProduct}=="504d", MODE="0666", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
 EOF
 
+# --- sudoers: let the app free the BT controller (P4wnP1/bluealsa grab it) ---
+# Narrowly scoped to just these systemctl calls so pressing "BT" in the app can
+# release the radio without a password prompt. Mode 0440, validated by postinst.
+install -d -m 0755 "$STAGE/etc/sudoers.d"
+cat > "$STAGE/etc/sudoers.d/pm5app" <<'EOF'
+# Installed by pm5app. Allows the Proxmark app to free the Bluetooth controller.
+ALL ALL=(root) NOPASSWD: /usr/bin/systemctl stop P4wnP1.service
+ALL ALL=(root) NOPASSWD: /usr/bin/systemctl start P4wnP1.service
+ALL ALL=(root) NOPASSWD: /usr/bin/systemctl stop bluealsa.service
+ALL ALL=(root) NOPASSWD: /usr/bin/systemctl stop bluealsa-aplay.service
+ALL ALL=(root) NOPASSWD: /usr/bin/systemctl restart bluetooth
+EOF
+chmod 0440 "$STAGE/etc/sudoers.d/pm5app"
+
 # --- control + maintainer scripts -----------------------------------------
 install -d "$STAGE/DEBIAN"
 SIZE=$(du -sk "$STAGE/usr" | cut -f1)
@@ -102,6 +116,13 @@ done
 if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now ModemManager 2>/dev/null || true
     systemctl mask ModemManager 2>/dev/null || true
+fi
+# Validate our sudoers drop-in; remove it if invalid so sudo is never broken.
+if [ -f /etc/sudoers.d/pm5app ]; then
+    if command -v visudo >/dev/null 2>&1 && ! visudo -cf /etc/sudoers.d/pm5app >/dev/null 2>&1; then
+        echo "pm5app: sudoers drop-in failed validation, removing it." >&2
+        rm -f /etc/sudoers.d/pm5app
+    fi
 fi
 # Apply the new udev rule now, without a reboot.
 udevadm control --reload-rules 2>/dev/null || true
