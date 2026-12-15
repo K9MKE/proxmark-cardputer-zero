@@ -127,10 +127,29 @@ update can re-enable the stock launcher).
 
 ## Install (on the Cardputer Zero)
 
+**One-liner (recommended)** — no clone, no compile, works from any folder:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/K9MKE/proxmark-cardputer-zero/main/get.sh | sudo bash
+```
+
+This downloads the prebuilt `.deb` and installs it with `apt`, so **Proxmark5**
+appears in the launcher as a graphical app. Reboot once if it doesn't show up
+right away. To install a specific version: `PM5APP_VERSION=0.2.0` before the pipe.
+
+Equivalent manual package install:
+
+```bash
+curl -LO https://raw.githubusercontent.com/K9MKE/proxmark-cardputer-zero/main/release/pm5app_0.2.0_all.deb
+sudo apt install ./pm5app_0.2.0_all.deb
+```
+
+**From a clone (for development)**:
+
 ```bash
 git clone https://github.com/K9MKE/proxmark-cardputer-zero proxmark-cardputer
 cd proxmark-cardputer
-bash install.sh       # venv + textual, launcher entry, udev rule, pm3 client
+bash install.sh       # venv + GUI deps, launcher entry, udev rule, pm3 client
 ```
 
 ### Fast install — no on-device compile
