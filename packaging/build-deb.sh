@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VER="${1:-0.5.2}"
+VER="${1:-0.5.3}"
 PKG="pm5app"
 OUT="$ROOT/dist"
 STAGE="$(mktemp -d)"

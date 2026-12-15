@@ -136,9 +136,11 @@ class PM3Client:
                 _log(f"CONNECT spawn-fail: {e}")
                 return CommandResult("connect", False, "", error=str(e))
         # BLE GATT setup is a lot slower to reach the prompt than USB serial,
-        # especially on the first connect — give it room.
+        # especially on the first connect — give it room. And during connect a
+        # silence gap is NOT completion (pm3 is still opening the link), so we
+        # wait for the real prompt rather than bailing on idle (idle_done=False).
         ctimeout = 60.0 if self.spec.port.startswith("ble:") else self.PROMPT_TIMEOUT
-        banner, saw_prompt = self._drain(timeout=ctimeout)
+        banner, saw_prompt = self._drain(timeout=ctimeout, idle_done=False)
         if self._proc.poll() is not None or not saw_prompt:
             # The client exited or never reached its prompt — surface why.
             err = self._first_error(banner) or "no response from device"
@@ -227,11 +229,20 @@ class PM3Client:
     _PROMPT = b"-->"
     _IDLE = 0.4          # seconds of silence that means "command finished"
 
-    def _drain(self, timeout: float):
+    def _drain(self, timeout: float, idle_done: bool = True):
         """Read the pm3 stream until the prompt reprints or it goes quiet.
 
         Returns (decoded_text, saw_prompt). Robust to the newline-less prompt
         and to commands that emit nothing.
+
+        idle_done=True (command execution): a pause after output means pm3 is
+        idle at its prompt — treat it as complete.
+
+        idle_done=False (connecting): a pause does NOT mean done. While opening
+        a BLE/GATT link pm3 prints a few banner lines and then goes SILENT for
+        several seconds before the prompt appears. We must wait for the actual
+        prompt (or the process to exit, or the timeout) and never bail on a
+        silence gap — otherwise every BLE connect looks like "no response".
         """
         fd = self._proc.stdout.fileno()
         buf = b""
@@ -261,9 +272,10 @@ class PM3Client:
                 if self._PROMPT in buf.rsplit(b"\n", 1)[-1]:
                     saw_prompt = True
                     break
-            elif got_any:
+            elif got_any and idle_done:
                 # Quiet after producing output: pm3 is idle at its prompt.
                 saw_prompt = self._PROMPT in buf or saw_prompt
                 break
-            # else: still waiting for the device/first byte; keep waiting.
+            # else: still connecting / waiting for first byte -> keep waiting
+            # until the prompt shows up or we hit the deadline.
         return buf.decode(errors="replace"), (saw_prompt or self._PROMPT in buf)
