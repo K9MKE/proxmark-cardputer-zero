@@ -40,10 +40,35 @@ echo "Installing Python dependency (textual) into the venv…"
 PM3_DEPS="git ca-certificates build-essential pkg-config libreadline-dev \
 gcc-arm-none-eabi libnewlib-dev qt6-base-dev libbz2-dev liblz4-dev zlib1g-dev \
 libbluetooth-dev libpython3-dev libssl-dev libgd-dev"
+# Runtime-only libs the prebuilt client needs (no compilers, fast to install).
+PM3_RUNTIME="libreadline8 liblz4-1 libbz2-1.0 zlib1g libssl3 libgd3"
+# Where to fetch the prebuilt arm64 client from (built by .github/workflows/build-pm3.yml).
+: "${PM3_PREBUILT_URL:=https://github.com/K9MKE/proxmark-cardputer-zero/releases/download/pm3-prebuilt/pm3-client-arm64-bookworm.tar.gz}"
+
+# Try to install a ready-made pm3 client with no compiling. Returns 0 on success.
+fast_install_pm3() {
+    [ "${PM3_SOURCE:-0}" = "1" ] && return 1    # user forced a source build
+    command -v curl >/dev/null || return 1
+    echo "Fetching prebuilt pm3 client (no compile): $PM3_PREBUILT_URL"
+    if ! curl -fSL --retry 2 -o /tmp/pm3-prebuilt.tgz "$PM3_PREBUILT_URL"; then
+        echo "Prebuilt not reachable (private repo without a token, or not built yet)."
+        return 1
+    fi
+    echo "Installing runtime libraries…"
+    command -v apt-get >/dev/null && { $SUDO apt-get update -qq; \
+        $SUDO apt-get install -y --no-install-recommends $PM3_RUNTIME; }
+    $SUDO tar xzf /tmp/pm3-prebuilt.tgz -C /
+    rm -f /tmp/pm3-prebuilt.tgz
+    $SUDO ldconfig || true
+    command -v pm3 >/dev/null
+}
 
 if ! command -v pm3 >/dev/null && ! command -v proxmark3 >/dev/null; then
+    if fast_install_pm3; then
+        echo "✓ Prebuilt pm3 client installed — no compile needed."
+    else
     if command -v apt-get >/dev/null; then
-        echo "Installing proxmark3 build dependencies (incl. liblz4-dev)…"
+        echo "Falling back to source build. Installing build dependencies…"
         $SUDO apt-get update
         # --no-install-recommends keeps it lean; matches the official docs.
         $SUDO apt-get install -y --no-install-recommends $PM3_DEPS
@@ -63,6 +88,7 @@ Tip: if you only need the client on the Cardputer (firmware flashed elsewhere),
 
 The app runs in SIMULATOR mode until pm3 and a device are present.
 MSG
+    fi
 fi
 
 # --- 4. udev rule so a non-root user can reach the Proxmark ---------------

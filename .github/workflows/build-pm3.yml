@@ -1,0 +1,55 @@
+name: Build pm3 client (arm64)
+
+# Builds the official proxmark3 *client* for arm64 (Debian Bookworm, which
+# Raspberry Pi OS is based on) and publishes it as a release asset, so the
+# Cardputer Zero can install a ready binary instead of compiling for ~an hour.
+#
+# Run it from the Actions tab (Run workflow) or by pushing a tag like `pm3-v1`.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'pm3-*'
+
+permissions:
+  contents: write        # needed to create the release / upload the asset
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable arm64 emulation (QEMU)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Build client in an arm64 Debian Bookworm container
+        run: |
+          mkdir -p out
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/out:/out" debian:bookworm bash -euxc '
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                git ca-certificates build-essential pkg-config \
+                libreadline-dev libbz2-dev liblz4-dev zlib1g-dev \
+                libssl-dev libgd-dev
+              git clone --depth 1 https://github.com/RfidResearchGroup/proxmark3.git /src
+              cd /src
+              echo "PLATFORM=PM5" > Makefile.platform
+              # Client only (no ARM firmware), no Qt GUI, no python scripting:
+              # keeps the build and the runtime dependency set small.
+              make clean
+              make client SKIPGUI=1 SKIPPYTHON=1 -j"$(nproc)"
+              make install SKIPGUI=1 SKIPPYTHON=1 DESTDIR=/pkg PREFIX=/usr/local
+              # record the client version for the release notes
+              /pkg/usr/local/bin/proxmark3 --version > /out/VERSION.txt 2>&1 || true
+              cd /pkg && tar czf /out/pm3-client-arm64-bookworm.tar.gz .
+            '
+          ls -lh out/
+
+      - name: Publish as a release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'pm3-prebuilt' }}
+          name: Prebuilt pm3 client (arm64)
+          body_path: out/VERSION.txt
+          files: out/pm3-client-arm64-bookworm.tar.gz

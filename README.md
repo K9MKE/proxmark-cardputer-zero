@@ -102,8 +102,26 @@ update can re-enable the stock launcher).
 ```bash
 git clone https://github.com/K9MKE/proxmark-cardputer-zero proxmark-cardputer
 cd proxmark-cardputer
-bash install.sh       # venv + textual, launcher entry, udev rule, pm3 build steps
+bash install.sh       # venv + textual, launcher entry, udev rule, pm3 client
 ```
+
+### Fast install — no on-device compile
+
+Compiling the `pm3` client on the CM0 takes a long time. `install.sh` instead
+tries to download a **prebuilt arm64 client** and just installs the small
+runtime libraries (seconds, no compiler). The prebuilt binary is produced by the
+[`Build pm3 client (arm64)`](.github/workflows/build-pm3.yml) GitHub Action and
+attached as a release asset.
+
+- Override the source with `PM3_PREBUILT_URL=<url> bash install.sh`.
+- The asset must be **reachable** from the device. If the repo is private,
+  either make it public, or pass a URL that includes a token. A public repo also
+  removes the clone/token prompt entirely.
+- Force a source build instead with `PM3_SOURCE=1 bash install.sh`.
+
+To (re)build the prebuilt asset: GitHub → **Actions** → *Build pm3 client
+(arm64)* → **Run workflow** (or push a `pm3-*` tag). It builds the client in an
+arm64 Debian Bookworm container (client only, no Qt/Python) for a lean runtime.
 
 Then launch **Proxmark5** from the HOME screen, or from a terminal:
 
