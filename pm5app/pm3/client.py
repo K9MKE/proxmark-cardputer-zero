@@ -149,6 +149,13 @@ class PM3Client:
             self.close()
             return CommandResult("connect", False, banner, error=err)
         _log(f"CONNECT ok: {self.spec.label}")
+        if self._is_ble:
+            # Let the freshly-opened BLE link settle, then prime it with a
+            # throwaway command. The first round-trip after connect is the one
+            # that usually gets dropped; absorbing it here means the caller's
+            # first real command lands cleanly. (Lock is already released.)
+            time.sleep(1.2)
+            self._run_once("hw status", 15.0)
         return CommandResult("connect", True, f"connected {self.spec.label}\n{banner}")
 
     @staticmethod
@@ -193,12 +200,39 @@ class PM3Client:
                 _log(f"CLOSE ble_release fail: {e}")
 
     # -- command execution -------------------------------------------------
+    @property
+    def _is_ble(self) -> bool:
+        return bool(self.spec and str(self.spec.port).startswith("ble:"))
+
     def run(self, command: str, timeout: Optional[float] = None) -> CommandResult:
         if self.mock:
             return self._mockbackend.run(command)
         if not self.binary or self.spec is None:
             return self.connect()   # returns a clear error result
-        timeout = timeout or self.PROMPT_TIMEOUT
+        # BLE round-trips are slower than USB; give each command more room.
+        if timeout is None:
+            timeout = 40.0 if self._is_ble else self.PROMPT_TIMEOUT
+        res = self._run_once(command, timeout)
+        # The BWM's BLE link occasionally drops a round-trip — the classic
+        # symptom is the first command after connect timing out while the next
+        # succeeds. Retry once on a dropped/comms-failed command (not on a
+        # clean "no tag" result) so a single lost packet isn't a hard failure.
+        if self._is_ble and self._should_retry(res):
+            _log(f"RUN retry(BLE) {command!r}")
+            time.sleep(0.5)
+            res = self._run_once(command, timeout)
+        return res
+
+    @staticmethod
+    def _should_retry(res: CommandResult) -> bool:
+        if res.error:                       # no prompt / link dropped
+            return True
+        # pm3 printed the prompt but an ARM round-trip failed mid-command.
+        return bool(re.search(r"Failed to get current device|"
+                              r"Communicating with Proxmark3 device failed",
+                              res.raw, re.I))
+
+    def _run_once(self, command: str, timeout: float) -> CommandResult:
         t0 = time.time()
         with self._lock:
             if not self._proc or self._proc.poll() is not None:
