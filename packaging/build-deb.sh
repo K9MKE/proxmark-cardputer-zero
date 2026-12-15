@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VER="${1:-0.5.1}"
+VER="${1:-0.5.2}"
 PKG="pm5app"
 OUT="$ROOT/dist"
 STAGE="$(mktemp -d)"
@@ -21,6 +21,10 @@ mkdir -p "$OUT"
 install -d "$STAGE/usr/share/pm5app"
 cp -r "$ROOT/pm5app" "$STAGE/usr/share/pm5app/"
 find "$STAGE/usr/share/pm5app" -name '__pycache__' -type d -prune -exec rm -rf {} +
+# Stamp the packaged __version__ to exactly match the .deb version, so the
+# version the app logs/shows can never drift from the build the user installed.
+sed -i "s/^__version__ = .*/__version__ = \"$VER\"/" \
+    "$STAGE/usr/share/pm5app/pm5app/__init__.py"
 
 install -d "$STAGE/usr/bin"
 cat > "$STAGE/usr/bin/pm5app" <<'EOF'

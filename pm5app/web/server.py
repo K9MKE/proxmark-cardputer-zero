@@ -141,6 +141,7 @@ class _Handler(BaseHTTPRequestHandler):
             r = c.run("hw status", timeout=15)
             info = {"ok": r.ok, "raw": P.strip_ansi(r.raw)[-1500:]}
         self._json({
+            "version": getattr(self.svc, "version", "?"),
             "connected": c.connected,
             "backend": c.backend_name,
             "label": getattr(c.spec, "label", "—"),

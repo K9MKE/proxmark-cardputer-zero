@@ -19,6 +19,9 @@ from .input import InputHub, SyntheticInput, to_action, HOME, BACK
 class Services:
     def __init__(self):
         config.ensure_dirs()
+        from .. import __version__
+        self.version = __version__
+        config.log(f"STARTUP pm5app v{__version__}")
         self.settings = config.Settings()
         self.db = TagDB(config.TAGDB_PATH)
         self.client = PM3Client()

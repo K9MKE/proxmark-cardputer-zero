@@ -8,7 +8,7 @@
 set -euo pipefail
 
 REPO="K9MKE/proxmark-cardputer-zero"
-VERSION="${PM5APP_VERSION:-0.5.1}"
+VERSION="${PM5APP_VERSION:-0.5.2}"
 DEB="pm5app_${VERSION}_all.deb"
 URL="https://raw.githubusercontent.com/${REPO}/main/release/${DEB}"
 
@@ -20,13 +20,28 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "Downloading ${DEB}…"
-curl -fsSL -o "$TMP/$DEB" "$URL"
+# If the app is still running, the new files land on disk but the live process
+# keeps the OLD code in memory — the #1 reason an update "doesn't take". Warn.
+if pgrep -f "pm5app" >/dev/null 2>&1; then
+    echo "! The Proxmark5 app appears to be running."
+    echo "  Close it fully before/after this update so the new code loads."
+fi
 
-echo "Installing the app…"
+echo "Installing pm5app ${VERSION}…"
 # apt resolves the python3-pygame/numpy/evdev dependencies automatically.
+# --reinstall + --allow-downgrades so re-running always swaps in THIS build,
+# even if the installed version string matches.
 apt-get update -qq || true
-apt install -y "$TMP/$DEB"
+apt install -y --reinstall --allow-downgrades "$TMP/$DEB" \
+  || apt install -y "$TMP/$DEB"
+
+# Clear any stale compiled bytecode so Python can't run an old .pyc.
+rm -rf /usr/share/pm5app/pm5app/__pycache__ \
+       /usr/share/pm5app/pm5app/*/__pycache__ \
+       /usr/share/pm5app/pm5app/*/*/__pycache__ 2>/dev/null || true
+
+INSTALLED="$(dpkg-query -W -f='${Version}' pm5app 2>/dev/null || echo '?')"
+echo "✓ Installed pm5app version: ${INSTALLED}"
 
 # --- proxmark3 client (required to talk to real hardware) -----------------
 # The .deb only *recommends* the client; without it the app can only simulate.
@@ -57,4 +72,5 @@ fi
 
 echo
 echo "Done. 'Proxmark5' is in your launcher as a graphical app."
-echo "Reboot once (adds you to the needed groups and lets the launcher rescan)."
+echo "IMPORTANT: fully QUIT and relaunch the app so the new code loads"
+echo "(or reboot). Settings shows the running version (v${VERSION}) top-right."

@@ -73,12 +73,14 @@ TABS.device = async () => {
   view.innerHTML = `<div class="card"><h3>Connection</h3><div id="devStatus">loading…</div>
       <button class="btn ghost" onclick="connectNow()">Reconnect (USB)</button></div>
     <div class="card"><h3>About</h3>
+      <div class="row"><span class="k">App version</span><span class="v" id="devVer">—</span></div>
       <div class="row"><span class="k">Client</span><span class="v">Iceman pm3 (PM5)</span></div>
       <div class="row"><span class="k">Library</span><span class="v" id="devLib">—</span></div>
       <p class="note">This page is hosted by your Cardputer. It drives the same
        <b>pm3</b> client the on-device app uses — the phone and the Cardputer share one link.</p></div>`;
   const s = await refreshStatus();
   $("#devLib").textContent = (s?.library_count ?? 0) + " saved cards";
+  if ($("#devVer")) $("#devVer").textContent = "v" + (s?.version ?? "?");
   const d = s?.device?.raw || "";
   $("#devStatus").innerHTML = s?.connected
     ? `<div class="row"><span class="k">Status</span><span class="v" style="color:var(--green)">Connected</span></div>

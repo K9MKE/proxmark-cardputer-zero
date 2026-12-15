@@ -47,6 +47,8 @@ class SettingsScreen(Screen):
 
     def draw(self, surf):
         draw.text(surf, "Settings", (8, 17), 11, T.CAT["sys"], bold=True)
+        ver = getattr(self.services, "version", "?")
+        draw.text(surf, f"v{ver}", (T.W - 46, 18), 10, T.TEXT_DIM)
         self.menu.draw(surf)
         c = self.services.client
         y = 82
