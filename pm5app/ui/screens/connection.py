@@ -20,6 +20,10 @@ class ConnectionScreen(Screen):
         self._model = TR.model_by_key(self.services.settings["device_model"])
         self.log.write(f"Device: {self._model.label}", T.ACCENT)
         self.log.write(self._model.note, T.TEXT_DIM)
+        c = self.services.client
+        if not c.binary and not c.mock:
+            self.log.write("! pm3 client NOT installed.", T.BAD)
+            self.log.write("Re-run get.sh to install it, then reconnect.", T.WARN)
 
     # -- actions ---------------------------------------------------------
     def on_action(self, a):
@@ -76,13 +80,16 @@ class ConnectionScreen(Screen):
             self.log.write("Nothing found — checking the BT stack…", T.WARN)
             self.app.run_async(TR.bt_diagnostics, self._bt_diag)
 
+        def make(m):
+            return TR.make_bt(m, scheme=self._model.bt_scheme)
+
         def pick(i):
             if i == "manual":
-                self.app.push(NameInput(self.app, "BlueShark MAC:",
+                self.app.push(NameInput(self.app, "Module MAC:",
                               saved or "AA:BB:CC:DD:EE:FF",
-                              lambda m: m and self._bt_pair_connect(TR.make_bt(m))))
+                              lambda m: m and self._bt_pair_connect(make(m))))
             elif i == "saved":
-                self._bt_pair_connect(TR.make_bt(saved))
+                self._bt_pair_connect(make(saved))
             else:
                 self._bt_pair_connect(specs[int(i)])
         self.app.push(Picker(self.app, "Bluetooth", items, pick))
@@ -94,15 +101,21 @@ class ConnectionScreen(Screen):
             self.log.write(f"{'OK ' if ok else '! '}{label}: {detail}", col)
             all_ok = all_ok and ok
         if all_ok:
-            self.log.write("Stack OK. Power the BWM (blue LED blinks), rescan.", T.WARN)
-            self.log.write("Or enter the MAC by hand. PIN is 1234.", T.TEXT_DIM)
+            self.log.write("Stack OK. Power the BWM, then rescan.", T.WARN)
+            if self._model.bt_scheme == "ble":
+                self.log.write("BWM advertises 'Proxmark5' (BLE, no PIN).", T.TEXT_DIM)
+            else:
+                self.log.write("Or enter the MAC by hand. PIN is 1234.", T.TEXT_DIM)
 
     def _bt_pair_connect(self, spec):
-        # A bound rfcomm device path needs no pairing step here.
-        if spec.port.startswith("/dev/"):
-            self._apply(spec); return
         if spec.mac:
             self.services.settings["bt_mac"] = spec.mac
+        # BLE modules (PM5 BWM) need no pairing — the client connects directly.
+        if not self._model.bt_pair or spec.port.startswith(("ble:", "/dev/")):
+            if spec.port.startswith("ble:"):
+                self.log.write("BLE: no pairing needed, connecting…", T.TEXT_DIM)
+            self._apply(spec); return
+        # Classic BlueShark (RDV4): pair with the PIN first.
         self.log.write(f"Pairing {spec.mac or spec.port} (PIN {self._model.bt_pin})…",
                        T.WARN)
         self.app.run_async(
@@ -116,8 +129,6 @@ class ConnectionScreen(Screen):
             self.log.write("Paired/trusted. Connecting…", T.GOOD)
         else:
             self.log.write(pr.hint or "Pairing uncertain — trying anyway…", T.WARN)
-        # Try the native bt: connection regardless; the client re-triggers pairing
-        # on many stacks and will report a clear error if the link really failed.
         self._apply(spec)
 
     # -- WiFi / network --------------------------------------------------
@@ -192,14 +203,20 @@ class ConnectionScreen(Screen):
                        T.ACCENT, bold=True)
         c = self.services.client
         online = c.connected and not c.mock
+        no_client = (not c.binary) and (not c.mock)
         draw.dot(surf, (12, 48), 3, T.GOOD if online else (T.WARN if c.mock else T.BAD))
         if c.mock:
             label = "Simulator (DEMO)"
-        elif c.spec:
+        elif no_client:
+            label = "No pm3 client installed"
+        elif online:
             label = f"{c.spec.icon} · {c.spec.label}"
+        elif c.spec:
+            label = f"Not connected ({c.spec.icon})"
         else:
             label = "Not connected"
-        draw.text_clip(surf, label, (20, 43), T.W - 30, 12, T.TEXT, bold=True)
+        draw.text_clip(surf, label, (20, 43), T.W - 30, 12,
+                       T.BAD if no_client else T.TEXT, bold=True)
         self.log.draw(surf)
         self.bar.draw(surf)
         action_hints(surf, [("Z/C", "pick"), ("Enter", "go"), ("Esc", "back")])

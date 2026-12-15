@@ -39,8 +39,12 @@ class DeviceModel:
     label: str
     transports: tuple[Transport, ...]
     note: str
-    # BlueShark/BWM advertises under these names when scanning.
+    # Names the module advertises when scanning.
     bt_names: tuple[str, ...] = ()
+    # "ble" -> native BLE (PM5 BWM): client uses `ble:<mac>`, no pairing/PIN.
+    # "bt"  -> classic SPP (RDV4 BlueShark): client uses `bt:<mac>`, PIN pairing.
+    bt_scheme: str = "ble"
+    bt_pair: bool = False
     bt_pin: str = "1234"
 
 
@@ -48,14 +52,16 @@ DEVICE_MODELS: list[DeviceModel] = [
     DeviceModel(
         "pm5_bwm", "Iceman Proxmark5 + BWM",
         (Transport.USB, Transport.BT, Transport.WIFI),
-        "USB (ttyACM) or BlueShark Wireless (BWM) over Bluetooth. PIN 1234.",
-        bt_names=("PM3_RDV4.0", "PM3_RDV4", "iceman", "blueshark", "pm3"),
+        "USB (ttyACM) or the BWM over BLE. Advertises as 'Proxmark5', no PIN.",
+        bt_names=("Proxmark5", "proxmark", "pm5"),
+        bt_scheme="ble", bt_pair=False,
     ),
     DeviceModel(
-        "rdv4", "Proxmark3 RDV4 (+BlueShark)",
+        "rdv4", "Proxmark3 RDV4 + BlueShark",
         (Transport.USB, Transport.BT, Transport.WIFI),
-        "USB or the RDV4 BlueShark add-on over Bluetooth. PIN 1234.",
-        bt_names=("PM3_RDV4.0", "PM3_RDV4", "blueshark", "pm3"),
+        "USB or the RDV4 BlueShark (classic BT). Advertises 'PM3_RDV4.0', PIN 1234.",
+        bt_names=("PM3_RDV4.0", "PM3_RDV4", "blueshark"),
+        bt_scheme="bt", bt_pair=True, bt_pin="1234",
     ),
     DeviceModel(
         "easy", "Proxmark3 Easy (512k/256k)",
@@ -65,8 +71,9 @@ DEVICE_MODELS: list[DeviceModel] = [
     DeviceModel(
         "generic", "Other / Generic Proxmark",
         (Transport.USB, Transport.BT, Transport.WIFI),
-        "Any Proxmark the official client supports.",
-        bt_names=("pm3", "proxmark", "rdv"),
+        "Any Proxmark the official client supports (BLE by default).",
+        bt_names=("Proxmark5", "pm3", "proxmark", "rdv"),
+        bt_scheme="ble", bt_pair=False,
     ),
 ]
 
@@ -254,11 +261,12 @@ def scan_bluetooth(timeout: int = 12, model: DeviceModel | None = None) -> list[
         if nm or mac not in names:
             names[mac] = nm or names.get(mac, "")
 
+    scheme = (model.bt_scheme if model else "ble")
     specs = list(discover_rfcomm())
     for mac, nm in names.items():
         label = f"{nm} [{mac}]" if nm else f"(unnamed) [{mac}]"
-        specs.append(ConnSpec(Transport.BT, f"bt:{mac}", label, mac=mac))
-    # Known Proxmark add-ons first, by the chosen model's advertised names.
+        specs.append(ConnSpec(Transport.BT, f"{scheme}:{mac}", label, mac=mac))
+    # Known Proxmark modules first, by the chosen model's advertised names.
     specs.sort(key=lambda s: 0 if _name_matches(s.label, model) else 1)
     return specs
 
@@ -330,13 +338,34 @@ def make_usb(dev: str) -> ConnSpec:
     return ConnSpec(Transport.USB, dev, dev)
 
 
-def make_bt(mac: str) -> ConnSpec:
+def _bare_mac(raw: str) -> str:
+    raw = raw.strip()
+    for pfx in ("ble:", "bt:"):
+        if raw.lower().startswith(pfx):
+            raw = raw[len(pfx):]
+            break
+    return raw.strip().upper()
+
+
+def make_ble(mac: str) -> ConnSpec:
+    """Native BLE connection (PM5 BWM): client uses `ble:<mac>`, no pairing."""
+    raw = mac.strip()
+    if "/dev/" in raw:
+        return ConnSpec(Transport.BT, raw, f"Bluetooth {raw}")
+    bare = _bare_mac(raw)
+    return ConnSpec(Transport.BT, f"ble:{bare}", f"BWM/BLE {bare}", mac=bare)
+
+
+def make_bt(mac: str, scheme: str = "bt") -> ConnSpec:
+    """Classic BT (RDV4 BlueShark, `bt:<mac>`) or BLE when scheme='ble'."""
     raw = mac.strip()
     if "/dev/" in raw:                       # a bound rfcomm device path
         return ConnSpec(Transport.BT, raw, f"Bluetooth {raw}")
-    bare = raw[3:] if raw.lower().startswith("bt:") else raw
-    bare = bare.strip().upper()
-    return ConnSpec(Transport.BT, f"bt:{bare}", f"BlueShark {bare}", mac=bare)
+    if raw.lower().startswith("ble:"):
+        return make_ble(raw)
+    bare = _bare_mac(raw)
+    tag = "BWM/BLE" if scheme == "ble" else "BlueShark"
+    return ConnSpec(Transport.BT, f"{scheme}:{bare}", f"{tag} {bare}", mac=bare)
 
 
 def make_tcp(host: str, port: int = 18888) -> ConnSpec:
@@ -355,6 +384,8 @@ def default_spec() -> ConnSpec | None:
     if env:
         if env.startswith(("tcp:", "udp:")):
             return ConnSpec(Transport.WIFI, env, env)
+        if env.startswith("ble:"):
+            return make_ble(env)
         if env.startswith("bt:"):
             return make_bt(env)
         return ConnSpec(Transport.USB, env, env)

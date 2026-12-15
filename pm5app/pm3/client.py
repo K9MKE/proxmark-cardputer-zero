@@ -84,7 +84,10 @@ class PM3Client:
         """Switch transport: close any session and connect to the new spec."""
         self.close()
         self.spec = spec
-        self.mock = (os.environ.get("PM5APP_MOCK") == "1") or not self.binary
+        # Only simulate when explicitly asked (PM5APP_MOCK=1). A MISSING client
+        # is a real error the user must fix, not something to paper over with
+        # the simulator — otherwise "connected" would be a lie.
+        self.mock = os.environ.get("PM5APP_MOCK") == "1"
         if self.mock and self._mockbackend is None:
             from .mock import MockPM3
             self._mockbackend = MockPM3()
